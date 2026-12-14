@@ -7,7 +7,7 @@
 - Репозиторий — https://github.com/ahav4ik/spt-echo-launcher
 - Релизы — https://github.com/ahav4ik/spt-echo-launcher/releases
 - Ошибки — https://github.com/ahav4ik/spt-echo-launcher/issues
-- Исходный проект — https://github.com/ZhsSHBear/spt-live-launcher.
+- Исходный проект — [https://github.com/ZhsSHBear/spt-live-launcher.](https://github.com/ZhsSHBear/spt-live-launcher.)
 
 ## Установка готовой версии
 
