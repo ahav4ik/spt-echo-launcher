@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>SptLauncher</RootNamespace>
+    <AssemblyName>SPT.LiveLauncher</AssemblyName>
+    <Version>1.0.0</Version>
+    <Product>SPT ECHO</Product>
+    <Title>SPT.Echo.Launcher</Title>
+    <ApplicationIcon>assets\icon.ico</ApplicationIcon>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>false</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>embedded</DebugType>
+    <AvaloniaTelemetryEnabled>false</AvaloniaTelemetryEnabled>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />
+    <PackageReference Include="SharpHDiffPatch.Core" Version="2.3.0" />
+    <PackageReference Include="System.IO.Hashing" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="server-mod\**\*.cs" />
+    <AvaloniaResource Include="assets\icon.ico" />
+    <AvaloniaResource Include="assets\logo.png" />
+    <AvaloniaResource Include="assets\play-soldier.png" />
+  </ItemGroup>
+
+</Project>
