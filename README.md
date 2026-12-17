@@ -1,107 +1,71 @@
-# SPT ECHO 1.0.0
+# SPT Echo Launcher
 
-Независимый альтернативный лаунчер для Windows x64 и SPT 4.1.6 с переработанным интерфейсом и расширенными возможностями кастомизации.
+SPT Echo Launcher lets you start your local SPT server, choose a profile, and launch the game from one window. You can also manage backups, view installed mods, and open the server log.
 
-Проект основан на SPT Live-style Launcher 1.5.1 от ZHSsh. Уведомление об авторстве и текст лицензии сохранены в LICENSE.
+[Download the latest release](https://github.com/ahav4ik/spt-echo-launcher/releases/latest) · [Release history](https://github.com/ahav4ik/spt-echo-launcher/releases) · [Report a problem](https://github.com/ahav4ik/spt-echo-launcher/issues)
 
-- [Репозиторий](https://github.com/ahav4ik/spt-echo-launcher)
-- [Релизы](https://github.com/ahav4ik/spt-echo-launcher/releases)
-- [Сообщить об ошибке](https://github.com/ahav4ik/spt-echo-launcher/issues)
-- [Исходный проект](https://github.com/ZhsSHBear/spt-live-launcher.)
-- [Видеодемонстрация](https://youtu.be/qEyB_jZDytA)
+## Choose your layout
 
-## Установка готовой версии
+Use the classic layout for quick access to profiles, mods, files, and logs. Switch to the minimal layout for a larger wallpaper area, a movable Play button, and a compact profile menu.
 
-Требуются установленная SPT 4.1.6 с подготовленным игровым клиентом и среда .NET 10 x64.
+- **General** — Show or hide cards and tooltips. Resize and position cards in the preview.
+- **Appearance** — Pick a theme or custom color, crop a wallpaper, change the logo, and adjust interface and background brightness separately.
+- **Layout** — Customize the top bar, launch panel, exit button, and Server Information Center (SIC) shortcut.
+- **Animations** — Tune transitions or enable Performance mode.
+- **Sounds** — Adjust the volume or mute interface sounds.
 
-1. Скачайте архив SPT.Echo.Launcher-1.0.0.7z из раздела Releases.
-2. Распакуйте папку SPT_Runtime из архива в корневую папку игры SPT, не копируя файл README.
-3. Объедините её с существующей папкой SPT_Runtime, сохранив структуру вложенных папок, включая user/mods.
-4. Откройте папку SPT_Runtime и запустите SPT.Echo.Launcher.exe.
+## Installation
 
-### Структура установочного архива
+Requires Windows x64, the .NET 10 x64 Runtime, and a working SPT 4.1.6 installation with a prepared game client.
+
+1. Close the game, launcher, and local SPT server.
+2. On the [release page](https://github.com/ahav4ik/spt-echo-launcher/releases/tag/2.0.0), under **Assets**, download **`SPT.Echo.Launcher-2.0.0-FULL-Tarkov.zip`**. The two **Source code** archives are for developers.
+3. Open the ZIP and copy **both** `BepInEx` and `SPT_Runtime` into your SPT game folder, next to `EscapeFromTarkov.exe`.
+4. Merge the folders, keeping their structure. Replace the older Echo files when prompted.
+5. Run `SPT_Runtime\SPT.Echo.Launcher.exe`. Let Echo start the local server, then select your profile and click **Play**.
+
+### Upgrading from 1.0.0
+
+Follow the same steps. Version 1.0.0 used only `SPT_Runtime`. Version 2.0.0 also includes a client plugin in `BepInEx` for the **Exit game** button.
+
+Keep your existing `SptLiveLauncher.Plus.json`, profile access file, avatars, backups, and profiles. The ZIP ships with `Echo.defaults.json` so your saved settings take priority. If you replaced the bundled `logo.png` with your own image, back it up before extracting.
+
+A fresh installation opens in English. Echo remembers your saved language. Russian, German, and Simplified Chinese are also available.
+
+## Check your installation
+
+These three files should be present relative to your SPT game folder.
 
 ```text
-SPT.Echo.Launcher-1.0.0.7z
-├── README.txt
-└── SPT_Runtime/
-    ├── SPT.Echo.Launcher.exe
-    ├── SptLiveLauncher.Plus.json
-    ├── logo.png
-    └── user/
-        └── mods/
-            └── SptEcho.SaveConfirmation/
-                └── SptEcho.SaveConfirmation.dll
+SPT_Runtime/SPT.Echo.Launcher.exe
+SPT_Runtime/user/mods/SptEcho.SaveConfirmation/SptEcho.SaveConfirmation.dll
+BepInEx/plugins/Echo.ExitGuard/Echo.ExitGuard.dll
 ```
 
-В комплект входят logo.png и чистые настройки. Папка игры и оформление установленного BSG Launcher определяются на компьютере пользователя. Свой фон, логотип и путь к BSG Launcher можно выбрать в настройках.
+## Profiles and server controls
 
-При обновлении существующей установки сохраните свой SptLiveLauncher.Plus.json перед заменой файлов, если хотите оставить персональные настройки.
+Echo supports local profile passwords and backups. The mod list is read-only. SIC lists web pages offered by the connected server and opens them in your browser.
 
-## Сборка из исходников
+To close the game from Echo, return to the main menu and select **Exit game**. Echo checks the game state and waits for the local server to confirm saves before and after the game closes. Use the in-game exit on remote servers or when the server was started separately.
 
-Нужен .NET SDK 10 x64. Для серверного модуля требуются библиотеки установленного SPT 4.1.6.
+To quit Echo completely, click the running figure beside your profile and confirm. Echo waits for a local server it started to save and shut down. Servers started separately stay under your control.
 
-Запустите в PowerShell из папки исходников, подставив путь к своей папке SPT_Runtime.
+## Build from source
+
+Use the .NET 10 x64 SDK and a local SPT 4.1.6 installation with BepInEx and the prepared game client. From the repository root, run the following PowerShell command with your own SPT runtime path.
 
 ```powershell
 .\build.ps1 -SptRuntime 'D:\Games\SPT\SPT_Runtime'
 ```
 
-Готовые файлы появятся в dist. Скрипт собирает лаунчер, переименовывает EXE в SPT.Echo.Launcher.exe, копирует логотип и собирает мод подтверждения сохранений.
+The build writes the launcher and both modules to `dist`. The full release ZIP also includes the interface sound files and packaged defaults. For a ready-to-play installation, use the release ZIP.
 
-При подготовке установочного архива необходимо соблюдать структуру папок, указанную в разделе установки.
+## Support and credits
 
-Отдельная сборка лаунчера выполняется следующими командами.
+[Report a problem](https://github.com/ahav4ik/spt-echo-launcher/issues) with your Echo and SPT versions, steps to reproduce it, and the relevant log excerpt. Remove personal information before posting.
 
-```powershell
-dotnet publish .\SptLiveLauncher.csproj -c Release -o .\publish
-Move-Item .\publish\SPT.LiveLauncher.exe .\publish\SPT.Echo.Launcher.exe -Force
-```
+SPT Echo Launcher is an independent fork of [Live-style Launcher 1.5.1 by ZHSsh](https://github.com/ZhsSHBear/spt-live-launcher). Thanks to ZHSsh for sharing the source code and granting permission to publish this modified version.
 
-Внутреннее имя сборки SPT.LiveLauncher используется ресурсами Avalonia. Имя запускаемого файла — SPT.Echo.Launcher.exe.
+This is a community project independent of the official SPT team.
 
-## Содержимое исходников
-
-- SptLiveLauncher.csproj, файлы C# и AXAML содержат приложение.
-- assets содержит иконку, встроенный логотип и изображение кнопки.
-- server-mod содержит проект и исходник модуля подтверждения сохранений.
-- .gitignore исключает результаты сборки, локальные настройки, журналы и данные игроков.
-- .gitattributes задаёт обработку текстовых и двоичных файлов в Git.
-
-Игровые файлы и ресурсы установленного BSG Launcher пользователь предоставляет из своей установки.
-
-## Сервер и профили
-
-ECHO запускает локальный SPT.Server.exe и ждёт ответа API. Если сервер уже работает, подключается к нему. Игровой клиент получает выбранный профиль и адрес сервера через аргументы запуска.
-
-При полном выходе ECHO запрашивает подтверждение сохранения и штатно останавливает сервер, который запустил сам. Выход при запущенной игре блокируется. Внешним сервером пользователь управляет отдельно.
-
-Настройки хранятся в SptLiveLauncher.Plus.json рядом с EXE. Данные локального доступа к профилям находятся в отдельном файле SptLiveLauncher.Plus.access.json. Резервные копии управляются через окно лаунчера.
-
-## Интерфейс и кастомизация
-
-- Переработанный пользовательский интерфейс.
-- Более удобная установка собственного фона и логотипа.
-- Встроенный редактор и кадрирование изображений.
-- Настройка яркости, положения, приближения и размытия фона.
-- Настройка размера логотипа.
-- Масштабирование интерфейса от 60% до 150%.
-- Настройка внешнего вида и свечения кнопки Play.
-- Индивидуальная настройка анимаций интерфейса.
-- Более удобное взаимодействие с профилями.
-- Просмотр установленных модификаций без возможности их отключения, чтобы избежать нарушения работоспособности сборки и самого SPT.
-
-Доступны русский, английский, немецкий и упрощённый китайский языки.
-
-## Благодарности и лицензия
-
-SPT ECHO является самостоятельно развиваемым форком SPT Live-style Launcher версии 1.5.1 от ZHSsh.
-
-Отдельная благодарность ZHSsh за создание оригинального лаунчера, предоставление открытого исходного кода и разрешение на публикацию переработанной версии.
-
-[Оригинальный проект ZHSsh](https://github.com/ZhsSHBear/spt-live-launcher.)
-
-Исходный код распространяется под лицензией MIT с сохранением оригинального уведомления об авторстве. Подробности приведены в файле LICENSE.
-
-SPT ECHO является независимым фанатским проектом и не связан с официальной командой SPT.
+The source code is licensed under the [MIT License](LICENSE).
