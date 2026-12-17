@@ -9,7 +9,7 @@ using UnityEngine;
 namespace Echo
 {
     // Only handles requests scoped to this launch. All Unity reads and Quit run on the game thread.
-    [BepInPlugin("local.spt-echo.exitguard","Echo.ExitGuard","1.2.0")]
+    [BepInPlugin("local.spt-echo.save-confirmation","Echo.ExitGuard","2.0.0")]
     [BepInProcess("EscapeFromTarkov.exe")]
     public sealed class ExitGuard : BaseUnityPlugin
     {
