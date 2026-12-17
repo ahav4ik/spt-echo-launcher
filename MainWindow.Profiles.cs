@@ -14,7 +14,7 @@ public partial class MainWindow
     bool Local=>_settings.SelectedRemote==null && Net.Loopback(_settings.CurrentAddress);
     bool LocalReady=>Local && _ready && _serverState==ServerState.Online;
     bool _editing, _starting, _refreshing, _ending;
-    bool Locked=>_busy||_editing||_starting||_ending||_refreshing;
+    bool Locked=>_external||_gameRunning||_busy||_editing||_starting||_ending||_refreshing;
     static IBrush Ink(string color)=>Brush.Parse(color);
     void DrawProfiles()
     {
@@ -69,6 +69,7 @@ public partial class MainWindow
             {
                 var action=new Button { IsEnabled=enabled };
                 action.Classes.Add("menu");
+                action.Classes.Add("profileCommand");
                 Tool(action,image,title,symbol,danger);
                 action.Click+=(_,_)=>
                 {
@@ -87,9 +88,12 @@ public partial class MainWindow
             if(p.Avatar!=null)Option(Loc.T("menuAvatarRemove"),"icon_reset","×",()=>OnMenuAvatarRemove(p,new()));
             commands.Children.Add(new Border{Height=1,Background=AppTheme.Brush("Line"),Margin=new(16,5)});
             bool allow=LocalReady&&!p.Invalid;
-            Option(R("Создать копию","Back up"),"icon_filecheck","+",()=>_=ChangeProfile(p,"manual"),allow);
-            Option(R("Сбросить прогресс…","Reset progress…"),"icon_reset","↶",()=>_=ChangeProfile(p,"wipe"),allow&&!p.Wipe);
-            Option(R("Удалить профиль…","Delete profile…"),"icon_exit","×",()=>_=ChangeProfile(p,"delete"),allow,true);
+            Option(R("Создать копию","Back up"),"icon_filecheck","+",()=>{
+                PlayUi("backupCreate");
+                _ = ChangeProfile(p,"manual");
+            },allow);
+            Option(R("Сбросить прогресс…","Reset progress…"),"icon_reset","↶",()=>{ PlayUi("click"); _ = ChangeProfile(p,"wipe"); },allow&&!p.Wipe);
+            Option(R("Удалить профиль…","Delete profile…"),"icon_exit","×",()=>{ PlayUi("click"); _ = ChangeProfile(p,"delete"); },allow,true);
             frame.ContextRequested+=(_,e)=>{
                 e.Handled=true;
                 if(Locked||!_ready||ModalBackdrop.IsVisible||!_profiles.Contains(p))return;
@@ -193,7 +197,8 @@ public partial class MainWindow
         BackupDelete.IsEnabled=BackupCreate.IsEnabled=BackupClose.IsEnabled=BackupRestore.IsEnabled=false;
         try
         {
-            if(!await ShowAcknowledgement(Loc.T("deleteBackup"),Loc.F("deleteBackupPrompt",item.User,item.TimeLabel),ask:true))return;
+            if(!await ShowAcknowledgement(Loc.T("deleteBackup"),Loc.F("deleteBackupPrompt",item.User,item.TimeLabel),ask:true,
+                acceptText:Loc.T("deleteBackup"),acceptSound:"backupDelete"))return;
             var vault=Vault;
             await Task.Run(()=>vault.Delete(item));
             await RefreshBackupList();

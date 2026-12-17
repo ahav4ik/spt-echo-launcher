@@ -8,8 +8,8 @@ namespace SptLauncher;
 
 public partial class MainWindow
 {
-    private static readonly string[] Glows=["off","auto","teal","classic","midnight"];
-    private string ChosenGlow=>GlowBox.SelectedIndex is >=0 and <5 ? Glows[GlowBox.SelectedIndex] : "off";
+    private static readonly string[] Glows=["off","auto","teal","classic","midnight","custom"];
+    private string ChosenGlow=>GlowBox.SelectedIndex is >=0 and <6 ? Glows[GlowBox.SelectedIndex] : "off";
     private bool _buildingLook;
     private string? _draftPath;
     private Bitmap? _draftWall;
@@ -49,13 +49,14 @@ public partial class MainWindow
             _userWall=null;
             if(!string.IsNullOrWhiteSpace(path))
             {
-                try { _userWall=path==_draftPath && _draftWall!=null ? _draftWall : DecodeWallpaper(path); }
+                try { _userWall=path==_draftPath && _draftWall!=null ? _draftWall : DecodeWallpaper(Settings.ArtPath(path)!); }
                 catch(Exception){ /* Missing custom wallpaper falls back to the built-in art. */ }
             }
             _loadedPath=path;
         }
-        BackgroundImage.Source=_userWall??DefaultWall(path==null);
-        BackgroundImage.IsVisible=BackgroundTint.IsVisible=BackgroundShade.IsVisible=BackgroundImage.Source!=null;
+        var source=_userWall??DefaultWall(path==null);
+        BackgroundImage.IsVisible=BackgroundTint.IsVisible=BackgroundShade.IsVisible=source!=null;
+        _=ApplyBlurAsync(source,_settings.WallBlur);
         WallPreview.Source=null;
         if(_draftWall!=_userWall && _draftWall!=old)_draftWall?.Dispose();
         _draftWall=null;
@@ -64,8 +65,12 @@ public partial class MainWindow
 
     private void SetGlow(string choice)
     {
+        bool editing=SettingsPanel.IsVisible || _buildingLook;
+        var custom=choice=="auto"?(editing?_themeDraft:_settings.CustomColor):(editing?_glowDraft:_settings.GlowColor);
         string glow=choice=="auto"?AppTheme.Current:choice;
-        var hue=glow switch { "teal"=>"65F4CA","classic"=>"FFC671","midnight"=>"82AFFF",_=>null };
+        var hue=glow switch { "custom"=>custom[1..], "teal"=>"65F4CA","classic"=>"FFC671","midnight"=>"82AFFF",_=>null };
+        if(hue!=null && choice=="auto" && AppTheme.Current=="custom" && AppTheme.Brush("Plate") is ISolidColorBrush plate)
+            hue=$"{plate.Color.R:X2}{plate.Color.G:X2}{plate.Color.B:X2}";
         IBrush? brush=hue==null?null:new RadialGradientBrush
         {
             Center=new RelativePoint(.50,.50,RelativeUnit.Relative),
@@ -85,13 +90,16 @@ public partial class MainWindow
     private void SetupAppearance()
     {
         AppearanceTab.Click+=(_,_)=>SettingsPage(true);
+        LayoutTab.Click+=(_,_)=>SettingsPage(true,layout:true);
         AnimationsTab.Click+=(_,_)=>SettingsPage(false,animations:true);
         DisableAnimationsBox.IsCheckedChanged+=(_,_)=>UpdateAnimationOptions();
+        PerformanceModeBox.IsCheckedChanged+=(_,_)=>UpdateAnimationOptions();
+        SetupExtras();
         SetupImageEditor();
-        OpenCropEditor.Click+=(_,_)=>ShowCropEditor();
+        OpenCropEditor.Click+=(_,_)=>_=ShowCropEditor();
         CancelCrop.Click+=async (_,_)=>await CloseCropEditor(false);
         ApplyCrop.Click+=async (_,_)=>await CloseCropEditor(true);
-        foreach(var combo in new[]{LanguageBox,StartupBox,InterfaceScaleBox,ThemeBox,GlowBox,ButtonBox,LogoBox})
+        foreach(var combo in new[]{LanguageBox,StartupBox,InterfaceScaleBox,ThemeBox,GlowBox,ButtonBox,LogoBox,EscapePalette,PerformanceHeaderPalette})
             combo.TemplateApplied+=(_,e)=>{
                 if(e.NameScope.Find<Avalonia.Controls.Primitives.Popup>("PART_Popup") is {} popup)
                     popup.Opened+=(_,_)=>{if(popup.Child is {} child)Reveal(child,3);};
@@ -99,16 +107,15 @@ public partial class MainWindow
         GeneralTab.Click+=(_,_)=>SettingsPage(false);
         ThemeBox.SelectionChanged+=(_,_)=>{
             if(_buildingLook||!SettingsPanel.IsVisible||ThemeBox.SelectedIndex<0)return;
+            UpdateSwatches();
             UpdateColors();
+            if(EditTheme.IsVisible)OpenPicker(false);
             SetGlow(ChosenGlow);
             Reveal(PlayPreview,0,.72);
         };
-        GlowBox.SelectionChanged+=(_,_)=>{if(!_buildingLook&&SettingsPanel.IsVisible){SetGlow(ChosenGlow);Reveal(PlayPreview,0,.72);}};
+        GlowBox.SelectionChanged+=(_,_)=>{if(!_buildingLook&&SettingsPanel.IsVisible){UpdateSwatches();if(EditGlow.IsVisible)OpenPicker(true);SetGlow(ChosenGlow);Reveal(PlayPreview,0,.72);}};
         ChooseWall.Click+=async (_,_)=>await PickImage(0);
-        ResetWall.Click+=(_,_)=>{
-            StageWallpaper("",null);
-            _=ShowAcknowledgement(Loc.T("success"),Loc.T("defaultWallpaperApplied"));
-        };
+        ResetWall.Click+=async (_,_)=>await SelectWall(0,true);
         DetectBsg.Click+=(_,_)=>{
             var path=FindBsg(ignoreConfigured:true);
             if(path!=null){BsgPathBox.Text=BsgFolderFromContent(path);StyleBox.IsChecked=true;ApplySideIcon();}
@@ -118,27 +125,40 @@ public partial class MainWindow
     }
     private void StageWallpaper(string? path,Bitmap? wall)
     {
+        CancelWallLoad();
         var previous=_draftWall;
         if(!_buildingLook)ResetFraming();
         _draftPath=path;_draftWall=wall;
+        MarkWall(path);
         WallPreview.Source=wall??DefaultWall(path==null);
         if(previous!=wall && previous!=_userWall)previous?.Dispose();
         SettingsHint.IsVisible=false;
         ArrangeWallpaper();
-        Reveal(WallPreview,0);
+        if(!OldPreview.IsVisible)Reveal(WallPreview,0);
     }
 
-    private void SettingsPage(bool appearance,bool animations=false)
+    private void SettingsPage(bool appearance,bool animations=false,bool layout=false, bool sounds=false)
     {
+        if(!_buildingLook && (EditingOverlay||_isDismissing))return;
+        Control destination = sounds ? SoundsPane : animations ? AnimationsPane : appearance ? LookPane : GeneralPane;
+        bool samePage = destination.IsVisible;
+        if(!_buildingLook && samePage && (!appearance||layout==LayoutScroll.IsVisible))return;
+        if(appearance)LoadWallChoices();
+        StyleScroll.IsVisible=!layout;LayoutScroll.IsVisible=layout;
+        LayoutTab.Classes.Set("primary",layout);
         if(!appearance)ResetBsgHint();
         AnimationsPane.IsVisible=animations;
         AnimationsTab.Classes.Set("primary",animations);
-        GeneralPane.IsVisible=!appearance&&!animations;LookPane.IsVisible=appearance;
+        GeneralPane.IsVisible=!appearance&&!animations&&!sounds;LookPane.IsVisible=appearance;
+        SoundsPane.IsVisible = sounds;
+        SoundsTab.Classes.Set("primary", sounds);
         GeneralTab.Classes.Set("primary",GeneralPane.IsVisible);
-        AppearanceTab.Classes.Set("primary",appearance);
+        AppearanceTab.Classes.Set("primary",appearance&&!layout);
         CropZone.IsHitTestVisible=false;
+        if (!_buildingLook) PlayUi("tab");
         ArrangeWallpaper();
-        Reveal(animations?AnimationsPane:appearance?LookPane:GeneralPane,4);
+        if(samePage&&appearance)Reveal(layout?LayoutScroll:StyleScroll,0);
+        else Reveal(destination, 0);
     }
 
     private void BeginAppearance()
@@ -147,10 +167,9 @@ public partial class MainWindow
         AppearanceTab.Content=R("Оформление","Appearance");
         GlowLabel.Text=R("Свечение","Button glow");
         PreviewNavGame.Text=R("ИГРА","GAME");
-        PreviewNavFiles.Text=R("Файлы","Files");
-        PreviewNavLog.Text=R("Журнал","Logs");
+        DrawPreviewNav();
         WallLabel.Text=R("Фон лаунчера","Launcher background");
-        GlowBox.ItemsSource=new[]{R("Выключено","Off"),R("В цвет темы","Match theme"),R("Бирюзовое","Teal"),R("Песочное","Sand"),R("Полночь","Midnight")};
+        GlowBox.ItemsSource=new[]{R("Выключено","Off"),R("В цвет темы","Match theme"),R("Бирюзовое","Teal"),R("Песочное","Sand"),R("Полночь","Midnight"),Loc.T("themeCustom")};
         GlowBox.SelectedIndex=Math.Max(0,Array.IndexOf(Glows,_settings.PlayGlow));
         StartImageEditor();
         StageWallpaper(_settings.Wallpaper,_userWall);
@@ -160,13 +179,14 @@ public partial class MainWindow
     }
     private void CancelAppearance()
     {
-        AppTheme.Apply(_settings.Theme,_settings.Brightness,_settings.TintStrength);
+        AppTheme.Apply(_settings.Theme,_settings.Brightness,_settings.TintStrength,_settings.WallBrightness,_settings.CustomColor);
         ApplySideIcon();
         EndImageEditor();
         WallPreview.Source=null;
         if(_draftWall!=_userWall)_draftWall?.Dispose();
         _draftWall=null;
         _draftPath=null;
+        _glowDraft=_settings.GlowColor;_themeDraft=_settings.CustomColor;
         SetGlow(_settings.PlayGlow);
     }
 }

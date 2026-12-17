@@ -100,6 +100,8 @@ public partial class MainWindow
 
     private void OnAddServer(object? sender, RoutedEventArgs e)
     {
+        if(Locked)return;
+        PlayUi("servers");
         ServerButton.Flyout?.Hide();
         ServerNameBox.Text = "";
         ServerAddrBox.Text = "";
@@ -135,6 +137,8 @@ public partial class MainWindow
 
     private void OnHosting(object? sender, RoutedEventArgs e)
     {
+        if(Locked)return;
+        PlayUi("servers");
         ServerButton.Flyout?.Hide();
         RefreshHostingPanel();
         ShowModal(HostPanel);

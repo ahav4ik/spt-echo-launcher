@@ -9,7 +9,7 @@ namespace SptLauncher;
 /// </summary>
 public static class AppTheme
 {
-    public static readonly string[] Codes = ["teal", "classic", "midnight"];
+    public static readonly string[] Codes = ["teal", "classic", "midnight", "custom"];
 
     public static string Current { get; private set; } = "teal";
 
@@ -46,27 +46,56 @@ public static class AppTheme
         ["midnight"]="0A0E16 101927 151F30 0C1320 19283C 233752 324B67 99AEC8 D1DEED EAF4FF 253B58 3A526D C00F1827 B4D2FC A7DCCC"
     };
 
-    private static (object? Resources,string? Code,int Brightness,int Tint) _applied;
-    public static void Apply(string? code,int brightness=100,int tint=0)
+    static void Custom(string rgb)
     {
+        var c=Color.Parse(rgb);
+        string Mix(int grey,double weight)
+        {
+            int V(int x)=>(int)Math.Round(grey+(x-grey)*weight);
+            return $"#{V(c.R):X2}{V(c.G):X2}{V(c.B):X2}";
+        }
+        string[] colors=[Mix(13,.025),Mix(21,.05),Mix(25,.065),Mix(14,.04),Mix(33,.085),
+            Mix(40,.13),Mix(67,.2),Mix(190,.15),Mix(232,.08),Mix(250,.04),Mix(43,.18),
+            Mix(80,.25),"#C0"+Mix(18,.055)[1..],Mix(255,.40),Mix(255,.6)];
+        Surfaces["custom"]=string.Join(" ",colors.Select(x=>x[1..]));
+        Palettes["custom"]=new(Mix(18,.18),rgb,rgb,Mix(255,.7),Mix(255,.55),Mix(80,.48),
+            Mix(255,.7),Mix(100,.86),"#151519",Mix(25,.13),Mix(24,.08));
+    }
+
+    private static (object? Resources,string? Code,int Brightness,int Tint,int Wall,string? RGB) _applied;
+
+    internal static Color PerformanceHeaderColor(string style, int brightness)
+    {
+        if (style == "theme") return ((ISolidColorBrush)Brush("Rail")).Color;
+        var rail = Surfaces[style].Split()[Array.IndexOf(Roles,"Rail")];
+        return AdjustColor("#"+rail,brightness);
+    }
+
+    private static Color AdjustColor(string hex,int brightness,bool ink=false)
+    {
+        var color=Color.Parse(hex);
+        var offset=(brightness-100)/100d;
+        byte Scale(byte value)=>(byte)Math.Clamp(Math.Round(value*(1+offset*(ink?.42:1))+(ink?0:Math.Max(offset,0)*30)),0,255);
+        return new Color(color.A,Scale(color.R),Scale(color.G),Scale(color.B));
+    }
+
+    public static void Apply(string? code,int brightness=100,int tint=0,int wall=100,string rgb="#AF8DFF")
+    {
+        rgb=Settings.Hex(rgb,"#AF8DFF");
+        if(code=="custom" && (_applied.RGB!=rgb || !Palettes.ContainsKey("custom")))Custom(rgb);
         Current = code is not null && Palettes.ContainsKey(code) ? code : "teal";
         var p = Palettes[Current];
         var r = Application.Current?.Resources;
         if (r is null) return;
-        var samePalette=ReferenceEquals(r,_applied.Resources)&&Current==_applied.Code&&brightness==_applied.Brightness;
-        if(samePalette&&tint==_applied.Tint)return;
-        var cast=Color.Parse(Current=="classic"?"#A87022":Current=="midnight"?"#123679":"#137D71");
+        var samePalette=ReferenceEquals(r,_applied.Resources)&&Current==_applied.Code&&brightness==_applied.Brightness&&rgb==_applied.RGB;
+        if(samePalette&&tint==_applied.Tint&&wall==_applied.Wall)return;
+        r["T.Exposure"]=new SolidColorBrush(wall>100?Colors.White:Colors.Black,Math.Abs(wall-100)/(wall>100?310d:wall<50?100d+wall*.30:115d));
+        var cast=Color.Parse(Current=="custom"?rgb:Current=="classic"?"#A87022":Current=="midnight"?"#123679":"#137D71");
         r["T.Tint"]=new SolidColorBrush(new Color((byte)Math.Round(tint*1.9),cast.R,cast.G,cast.B));
-        _applied=(r,Current,brightness,tint);
+        _applied=(r,Current,brightness,tint,wall,rgb);
         if(samePalette)return;
 
-        Color Adjust(string hex,bool ink=false)
-        {
-            var c=Color.Parse(hex);
-            var f=(brightness-100)/100d;
-            byte Scale(byte v)=>(byte)Math.Clamp(Math.Round(v*(1+f*(ink?.42:1))+(ink?0:Math.Max(f,0)*30)),0,255);
-            return new Color(c.A,Scale(c.R),Scale(c.G),Scale(c.B));
-        }
+        Color Adjust(string hex,bool ink=false)=>AdjustColor(hex,brightness,ink);
         var surfaces=Surfaces[Current].Split();
         for(int i=0;i<Roles.Length;i++)
         {
@@ -81,7 +110,7 @@ public static class AppTheme
         foreach(var name in new[]{"ComboBoxBorderBrushPointerOver","TextControlBorderBrushFocused","TextControlBorderBrushPointerOver","SystemControlHighlightAccentBrush","SystemControlForegroundAccentBrush"})
             r[name]=new SolidColorBrush(Adjust(p.Accent,true));
         r["T.Glow"] = Adjust(p.Glow);
-        r["T.Exposure"]=new SolidColorBrush(brightness>100?Colors.White:Colors.Black,Math.Abs(brightness-100)/(brightness>100?310d:115d));
+
         r["T.Accent"] = new SolidColorBrush(Adjust(p.Accent,true));
         r["T.AccentHover"] = new SolidColorBrush(Adjust(p.AccentHover,true));
         r["ScrollBarSize"]=12d;
@@ -101,7 +130,17 @@ public static class AppTheme
         r["T.TileBottom"] = Adjust(p.TileBottom);
         r["T.BtnTop"] = Adjust(p.BtnTop,true);
         r["T.BtnBottom"] = Adjust(p.BtnBottom,true);
-        r["T.BtnText"] = new SolidColorBrush(Color.Parse(p.BtnText));
+        static IBrush Contrast(Color c) => new SolidColorBrush(.299*c.R+.587*c.G+.114*c.B>145?Color.Parse("#131518"):Colors.White);
+        r["T.BtnText"] = Current=="custom" ? Contrast(Adjust(p.BtnBottom,true)) : new SolidColorBrush(Color.Parse(p.BtnText));
+        r["T.PlainText"] = Contrast(Adjust(p.Accent,true));
+        if(Current=="custom")
+        {
+            var accent=Adjust(p.Accent,true);
+            if(.299*accent.R+.587*accent.G+.114*accent.B<115)
+                r["T.Accent"]=new SolidColorBrush(Color.FromRgb((byte)(92+accent.R*.62),(byte)(92+accent.G*.62),(byte)(92+accent.B*.62)));
+            r["T.Plate"]=new SolidColorBrush(accent);
+        }
+        else r["T.Plate"]=r["T.Accent"];
         r["T.CardTop"] = Adjust(p.CardTop);
         r["T.CardTop2"] = Adjust(p.CardTop2);
     }

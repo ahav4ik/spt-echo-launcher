@@ -10,6 +10,8 @@ public sealed partial class ServerManager
     private const int TailSize = 8;
 
     private Process? _process;
+    private ServerModDiagnostics? _diagnostics;
+    internal string DependencyDetails=>_diagnostics?.Details()??"";
     private StreamWriter? _log;
     private readonly Queue<string> _tail = new(); // последние строки консоли сервера для окна ошибки
 
@@ -38,6 +40,7 @@ public sealed partial class ServerManager
     {
         serverExe=Path.GetFullPath(serverExe);
         if(!File.Exists(serverExe))throw new FileNotFoundException(Loc.F("errServerNotFound",serverExe));
+        if(_process is { HasExited:true })Release();
         ServerPorts.VerifyOwner(api.Address,serverExe);
         if (await api.PingAsync())
         {
@@ -122,6 +125,7 @@ public sealed partial class ServerManager
         };
 
         PrepareSaveChannel(psi);
+        var diagnostics=_diagnostics=new ServerModDiagnostics(psi.WorkingDirectory);
         _process = new Process { StartInfo = psi, EnableRaisingEvents = true };
 
         void OnLine(object? _, DataReceivedEventArgs e)
@@ -129,6 +133,7 @@ public sealed partial class ServerManager
             if (e.Data is null) return;
             var line = AnsiRegex().Replace(e.Data, "");
             WriteLog(line);
+            diagnostics.Observe(line);
             if (string.IsNullOrWhiteSpace(line)) return;
             lock (_tail)
             {
@@ -157,10 +162,13 @@ public sealed partial class ServerManager
         if (!p.HasExited)
         {
             if (ModManager.GameRunning()) throw new InvalidOperationException(Loc.T("exitGameRunning"));
-            await ConfirmServerSave();
+            if(HasChannel)await Signal(false);
             if (ModManager.GameRunning()) throw new InvalidOperationException(Loc.T("exitGameRunning"));
-            if(!await Task.Run(()=>TrySoftStop(p,10000)) && !p.HasExited)
-                throw new IOException(Loc.Message("Server did not stop within 10 seconds. Forced shutdown was cancelled to protect saved data."));
+            var outcome=await Task.Run(()=>TrySoftStop(p,10000));
+            if(!p.HasExited)
+                throw new IOException(outcome==StopResult.Timeout
+                    ? Loc.Message("Server did not stop within 10 seconds. Forced shutdown was cancelled to protect saved data.")
+                    : Loc.T("stopSignalFailed"));
             WriteLog("[launcher] server stopped gracefully (Ctrl+C)");
         }
         Release();
@@ -168,6 +176,7 @@ public sealed partial class ServerManager
 
     private void Release()
     {
+        _diagnostics=null;
         EndSaveChannel();
         _process?.Dispose();
         _process=null;
@@ -192,30 +201,31 @@ public sealed partial class ServerManager
     /// Шлёт серверу Ctrl+C в его (скрытую) консоль и ждёт, пока он закроется сам.
     /// У лаунчера своей консоли нет, поэтому ненадолго цепляемся к консоли сервера.
     /// </summary>
-    private static bool TrySoftStop(Process p, int timeoutMs)
+    private static StopResult TrySoftStop(Process p, int timeoutMs)
     {
-        if (!OperatingSystem.IsWindows()) return false;
-        if (GetConsoleWindow() != IntPtr.Zero) return false; // у нас самих есть консоль (запуск из терминала) — не трогаем
+        if (!OperatingSystem.IsWindows()) return StopResult.Unavailable;
+        if (GetConsoleWindow() != IntPtr.Zero) return StopResult.Unavailable; // у нас самих есть консоль (запуск из терминала) — не трогаем
 
         var ignoring = false;
         try
         {
-            if (!AttachConsole((uint)p.Id)) return false;
+            if (!AttachConsole((uint)p.Id)) return StopResult.Unavailable;
             try
             {
                 // сами Ctrl+C игнорируем, иначе он прибьёт и лаунчер
                 ignoring = SetConsoleCtrlHandler(IntPtr.Zero, true);
-                if (!GenerateConsoleCtrlEvent(CtrlCEvent, 0)) return false;
+                if(!ignoring)return StopResult.Unavailable;
+                if (!GenerateConsoleCtrlEvent(CtrlCEvent, 0)) return StopResult.Unavailable;
             }
             finally
             {
                 FreeConsole();
             }
-            return p.WaitForExit(timeoutMs);
+            return p.WaitForExit(timeoutMs)?StopResult.Stopped:StopResult.Timeout;
         }
         catch
         {
-            return false;
+            return StopResult.Unavailable;
         }
         finally
         {
@@ -223,6 +233,7 @@ public sealed partial class ServerManager
         }
     }
 
+    private enum StopResult { Stopped, Unavailable, Timeout }
     private const uint CtrlCEvent = 0;
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]

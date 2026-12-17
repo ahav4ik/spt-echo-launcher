@@ -56,11 +56,16 @@ public partial class MainWindow
             if(!_profiles.Contains(p)||!_ready)return;
             _activeId=p.ProfileId;
         }
-        if(_current!=p)SelectProfile(p,true,moveMarker:true);
+        if (_current != p)
+        {
+            PlayUi("profile");
+            SelectProfile(p, true, moveMarker: true);
+        }
         after?.Invoke();
     }
     async void EditAccess(MiniProfile p)
     {
+        PlayUi("access");
         if(Locked||!_ready||!_profiles.Contains(p)||!CanEnter(p.ProfileId))return;
         _editing=true;UpdatePlayButton();
         try{await RequestAccess(p.ProfileId,p.Username,true);}

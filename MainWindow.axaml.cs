@@ -37,19 +37,25 @@ public partial class MainWindow : Window
     internal MainWindow(bool preview)
     {
         InitializeComponent();
+        ApplyVisualPreferences();
         ApplyAnimationOptions();
+        SetupSounds(!preview);
         SetupLive();
 
-        LauncherVersionText.Text = "1.0.0";
+        LauncherVersionText.Text = typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
 
         ProfileMenuList.ItemsSource = _profiles;
         ProfileMenuList.SelectionChanged += OnProfileMenuSelectionChanged;
 
-        PlayButton.Click += async (_, _) => await PlayAsync();
+        PlayButton.Click += async (_, _) =>
+        {
+            PlayUi(_gameRunning ? "stop" : _serverState == ServerState.Offline ? "reconnect" : "play");
+            await PlayAsync();
+        };
         RetryButton.Click += async (_, _) => await InitAsync();
         UsernameBox.KeyDown+=async (_,e)=>{
             if(e.Key==Avalonia.Input.Key.Enter && CreatePanel.IsVisible && !Locked)
-            { e.Handled=true; await CreateProfileAsync(); }
+            { e.Handled=true; PlayUi("create"); await CreateProfileAsync(); }
         };
         OpenGameFolderButton.Click += (_, _) => OpenPath(_settings.ResolveGamePath());
         OpenLogButton.Click += (_, _) => ShowJournal();
@@ -69,17 +75,20 @@ public partial class MainWindow : Window
         CloseButton.Click += (_, _) => Close();
 
         // карточки в центре
-        ForgeCard.Click += (_, _) => OpenUrl(Links.Forge);
-        ForgeFeatured.Click += (_, _) => OpenUrl(Links.Forge+"mods?featured=only");
-        ForgePopular.Click += (_, _) => OpenUrl(Links.Forge+"mods?order=endorsed");
-        ForgeUpdated.Click += (_, _) => OpenUrl(Links.Forge+"mods?order=updated");
-        GithubCard.Click += (_, _) => OpenUrl(Links.GitHub);
-        GithubSource.Click += (_, _) => OpenUrl(Links.GitHub);
-        GithubReleases.Click += (_, _) => OpenUrl(Links.GitHub+"/releases");
-        GithubIssues.Click += (_, _) => OpenUrl(Links.GitHub+"/issues");
+        if (!preview)
+        {
+            ForgeCard.Click += (_, _) => LaunchUrl(Links.Forge);
+            ForgeFeatured.Click += (_, _) => LaunchUrl(Links.Forge+"mods?featured=only");
+            ForgePopular.Click += (_, _) => LaunchUrl(Links.Forge+"mods?order=endorsed");
+            ForgeUpdated.Click += (_, _) => LaunchUrl(Links.Forge+"mods?order=updated");
+            GithubCard.Click += (_, _) => LaunchUrl(Links.GitHub);
+            GithubSource.Click += (_, _) => LaunchUrl(Links.GitHub);
+            GithubReleases.Click += (_, _) => LaunchUrl(Links.GitHub+"/releases");
+            GithubIssues.Click += (_, _) => LaunchUrl(Links.GitHub+"/issues");
+        }
 
         OpenConfigButton.Click += (_, _) => OpenTextFile(Settings.FilePath);
-        CancelSettingsButton.Click += (_, _) => Dismiss(LeaveSettings);
+        CancelSettingsButton.Click += (_, _) => { if(!EditingOverlay) Dismiss(LeaveSettings); };
         SaveSettingsButton.Click += async (_, _) => await SaveSettingsAsync();
 
         UpdateAccount();
@@ -93,13 +102,14 @@ public partial class MainWindow : Window
         if(!preview)SingleInstance.Listen(() => Avalonia.Threading.Dispatcher.UIThread.Post(ShowFromTray));
         ApplyCardVisibility();
         if(preview)return;
+        WatchSessions();
         _=ReloadModsAsync();
-        var health = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(12) };
+        var health = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(7) };
         bool checking=false;
         health.Tick+=async (_,_)=>{
             if(!IsVisible||WindowState==WindowState.Minimized||checking||Locked||!_ready||ModalBackdrop.IsVisible||_api is not {} api)return;
             checking=true;
-            try{if(!await api.PingAsync() && api==_api && !Locked && !ModalBackdrop.IsVisible) OfflineState();}
+            try{if(!await Healthy(api,true) && api==_api && !Locked && !ModalBackdrop.IsVisible){OfflineState();SetStatus(Loc.T("serverUnsafe"));}}
             finally{checking=false;}
         };
         void UpdateHealthTimer()
@@ -126,7 +136,7 @@ public partial class MainWindow : Window
     }
     private async Task InitAsync()
     {
-        if(_starting||_busy||_ending)return;
+        if(_starting||_busy||_ending||_gameRunning||_external)return;
         _starting=true;
         try{await ConnectCore();}
         catch(Exception ex){OfflineState();ShowError(ex.Message);}
@@ -186,11 +196,19 @@ public partial class MainWindow : Window
             finally {progress.End();}
             LoadingTitle.Text = Loc.T("loadingProfiles");
             await RefreshAsync();
+            await RequireReady(_api,true);
+            if(_retrySave)
+            {
+                if(!Local||!_server.HasChannel)throw new IOException(Loc.T("saveRetry"));
+                await _server.Signal(false);
+                _retrySave=false;
+            }
 
             if(AnimateEntry && LoadingPanel.IsVisible && IsVisible && WindowState!=WindowState.Minimized && Stage.Opacity>.05)
                 await Fade(LoadingPanel,0,()=>LoadingPanel.IsVisible && IsVisible,155,()=>AnimateEntry);
             _ready = true;
             SetServerState(ServerState.Online);
+            PlayUi("ready");
             if (_profiles.Count == 0) ShowCreatePanel();
             else ShowMain();
         }
@@ -212,7 +230,8 @@ public partial class MainWindow : Window
                     return;
                 }
             }
-            ShowError(ex.Message);
+            var details=Local?_server.DependencyDetails:"";
+            ShowError(ex.Message+(ex.Message.EndsWith(details,StringComparison.Ordinal)?"":details));
         }
     }
 
@@ -342,7 +361,7 @@ public partial class MainWindow : Window
     private void UpdateAccount(bool redraw=true)
     {
         AccountAccess.IsVisible=_current!=null;
-        AccountName.Text = _current?.DisplayName ?? Loc.T("noProfile");
+        AccountName.Text = _settings.Minimal?Loc.T("profilesBtn"):_current?.DisplayName ?? Loc.T("noProfile");
         AvatarText.Text = _current?.Initial ?? "?";
 
         // карточка профиля в центре
@@ -372,12 +391,14 @@ public partial class MainWindow : Window
 
     private void OnMenuCreate(object? sender, RoutedEventArgs e)
     {
+        PlayUi("newProfile");
         CloseAccount();
         ShowCreatePanel();
     }
 
     private void OnMenuSettings(object? sender, RoutedEventArgs e)
     {
+        PlayUi("settings");
         CloseAccount();
         ShowSettingsPanel();
     }
@@ -392,7 +413,14 @@ public partial class MainWindow : Window
 
     private async Task PlayAsync()
     {
-        if(Locked||ModalBackdrop.IsVisible)return;
+        if(AcknowledgeOverlay.IsVisible || _isDismissing)return;
+        if(_gameRunning)
+        {
+            if(CanRequestExit && !ShutdownNotice.IsVisible){_exitTask=RequestExit();await _exitTask;}
+            return;
+        }
+        if(Locked||ModalBackdrop.IsVisible||ShutdownNotice.IsVisible||_isDismissing)return;
+        CloseProfileMenu();CloseAccount();ServerButton.Flyout?.Hide();
         if(_serverState==ServerState.Offline){await InitAsync();return;}
         if (!_ready || _api is null || IsGameRunning()) return;
         if (_current is not { } profile)
@@ -410,10 +438,11 @@ public partial class MainWindow : Window
                 throw new InvalidOperationException(Loc.T("errProfileBroken"));
 
             var gamePath = _settings.ResolveGamePath();
+            if(!await CheckDependencies(gamePath))return;
             var mismatch = GameService.CheckVersionMismatch(gamePath, _serverVersion);
             if (mismatch is not null) throw new InvalidOperationException(mismatch);
 
-            if (!await _api.PingAsync()){ OfflineState();return; }
+            await RequireReady(_api,false);
             if (!await _api.LoginAsync(profile.Username))
                 throw new InvalidOperationException(Loc.T("errLoginFailed"));
 
@@ -429,26 +458,24 @@ public partial class MainWindow : Window
             });
             if(local && _settings.AutoBackup && !await BackupBeforePlay(fresh))return;
             PlayText.Text=R("Запуск…","Starting…");
+            await RequireReady(_api,true);
             if(IsGameRunning())return;
 
             _settings.LastProfile = profile.Username;
             _settings.LastProfiles[_settings.CurrentAddress] = profile.Username;
-            _settings.Save();
+            if(!_settings.Save())throw new IOException(Settings.Warning);
 
-            using var launched=GameService.Launch(gamePath, fresh.ProfileId, _settings.CurrentAddress);
+            using var channel=new GameExit();
+            using var launched=GameService.Launch(gamePath, fresh.ProfileId, _settings.CurrentAddress,channel.Session);
             SetStatus(null);
-            _gameRunning = true;
-            UpdatePlayButton();
-            await FollowGameAsync(launched);
-            _gameRunning = false;
-            await RefreshSafeAsync();
+            await FollowSession(launched,channel);
         }
         catch (Exception ex)
         {
-            if (ex is HttpRequestException or TaskCanceledException) OfflineState();
+            if (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) OfflineState();
             SetStatus(ex.Message);
-            if(ex is IOException or InvalidDataException)
-                await ShowAcknowledgement(Loc.T("errTitle"),ex.Message);
+            PlayUi("warning");
+            await ShowAcknowledgement(Loc.T("errTitle"),ex.Message);
         }
         finally
         {
@@ -483,7 +510,7 @@ public partial class MainWindow : Window
 
     private void ShowCreatePanel()
     {
-        if (!_ready) return;
+        if (!_ready || _gameRunning || _external) return;
         UsernameBox.Text = CreatePassword.Text = "";
         LoginHint.Text=R("Логин · 2–24 символа, латиница, цифры, дефис или подчёркивание","Login · 2–24 English letters, digits, hyphens or underscores");
         CreatePassword.Watermark=Loc.T("optionalPassword");
@@ -580,6 +607,7 @@ public partial class MainWindow : Window
 
     private void ShowSettingsPanel()
     {
+        if(Locked || _gameRunning || _isDismissing)return;
         LanguageBox.ItemsSource = Loc.Languages.Select(l => l.Name).ToList();
         LanguageBox.SelectedIndex = Math.Max(0, Array.FindIndex(Loc.Languages, l => l.Code == Loc.Language));
         StartupLabel.Text=R("Профиль при запуске","Startup profile");
@@ -594,6 +622,7 @@ public partial class MainWindow : Window
         CenterWarningsBox.IsChecked=_settings.CenterWarningsOnWallpaper;
         ReadInterfaceScale();
         ReadAnimationOptions(); BackupBox.IsChecked=_settings.AutoBackup;
+        ShowTooltipsBox.IsChecked=_settings.ShowTooltips;
         StyleBox.IsChecked=_settings.UseBsg;BsgPathBox.Text=_settings.BsgFolder??"";
         ServerAddressBox.Text = _settings.ServerAddress;
         GamePathBox.Text = _settings.GamePath ?? "";
@@ -603,6 +632,7 @@ public partial class MainWindow : Window
         ShowProfileCardBox.IsChecked = _settings.ShowProfileCard;
         ShowGithubCardBox.IsChecked = _settings.ShowGithubCard;
 
+        ReadSounds();
         BeginAppearance();
         ShowModal(SettingsPanel);
     }
@@ -612,7 +642,7 @@ public partial class MainWindow : Window
 
     private async Task SaveSettingsAsync()
     {
-        if(_isDismissing||!SaveSettingsButton.IsEnabled)return;
+        if(Locked||EditingOverlay||!SettingsPanel.IsVisible||_isDismissing||!SaveSettingsButton.IsEnabled)return;
         ResetBsgHint();
         var language = Loc.Languages[Math.Max(0, LanguageBox.SelectedIndex)].Code;
         var address = Settings.NormalizeAddress(ServerAddressBox.Text);
@@ -630,7 +660,7 @@ public partial class MainWindow : Window
         var theme = AppTheme.Codes[Math.Max(0, ThemeBox.SelectedIndex)];
 
         _settings.Theme = theme;
-        AppTheme.Apply(theme,_settings.Brightness,_settings.TintStrength);
+        AppTheme.Apply(theme,_settings.Brightness,_settings.TintStrength,_settings.WallBrightness,_settings.CustomColor);
 
         if(StartupBox.IsEnabled && StartupBox.SelectedIndex>=0)
         {
@@ -649,23 +679,52 @@ public partial class MainWindow : Window
         _settings.ShowForgeCard = ShowForgeCardBox.IsChecked == true;
         _settings.ShowProfileCard = ShowProfileCardBox.IsChecked == true;
         _settings.ShowGithubCard = ShowGithubCardBox.IsChecked == true;
-        ApplyCardVisibility();
+        _settings.ShowTooltips=ShowTooltipsBox.IsChecked==true;
+        bool soundsEnabledBefore = _settings.SoundsEnabled;
+        int soundVolumeBefore = _settings.SoundVolume;
+        CommitSounds();
+        PlayUi("save");
         if(!_settings.Save())
-        {SettingsHint.Text=Settings.Warning;SettingsHint.IsVisible=true;return;}
-
-        await DismissAsync(HideOverlays);
-        PositionWarnings();
-        if(moved)_=ReloadModsAsync();
-        if (languageChanged)
         {
-            Loc.Apply(language);
-            RefreshLocalizedTexts();
+            _settings.SoundsEnabled = soundsEnabledBefore;
+            _settings.SoundVolume = soundVolumeBefore;
+            SettingsHint.Text = Settings.Warning;
+            SettingsHint.IsVisible = true;
+            return;
         }
 
-        ApplyInterfaceScale();
-        LoadLiveStyle();DrawProfiles();
-        RebuildServerChoices();
-        UpdateServerLabel();
+        ApplyVisualPreferences();
+        ApplyAnimationOptions();
+        _isDismissing=true;
+        ModalLayer.IsHitTestVisible=false;
+        try
+        {
+            FreezeFrame(Shell,OldHome);
+            // The live image editor releases its bitmaps on commit. Retain its
+            // final frame until the dimmer and the dialog have faded together.
+            FreezeFrame(SettingsPanel,OldSettings);
+            if(OldSettings.Source!=null)SettingsPanel.Opacity=0;
+            if(moved)_=ReloadModsAsync();
+            if(languageChanged)
+            {
+                Loc.Apply(language);
+                RefreshLocalizedTexts();
+            }
+            ApplyInterfaceScale();
+            LoadLiveStyle();ApplyCardVisibility();DrawProfiles();
+            RebuildServerChoices();UpdateServerLabel();PositionWarnings();
+            await Task.WhenAll(Dissolve(OldHome),Fade(ModalLayer,0,()=>SettingsPanel.IsVisible,215));
+            HideOverlays();
+        }
+        finally
+        {
+            ClearFrame(OldHome);
+            ClearFrame(OldSettings);
+            SettingsPanel.Opacity=1;
+            _isDismissing=false;
+            ModalLayer.Opacity=1;
+            ModalLayer.IsHitTestVisible=true;
+        }
 
         // адрес локального сервера важен, только если сейчас выбран локальный
         if ((addressChanged && _settings.SelectedRemote is null) || !_ready)
@@ -687,12 +746,7 @@ public partial class MainWindow : Window
         GithubTile.IsVisible = _settings.ShowGithubCard;
 
         var visible = new Control[] { ForgeTile, ProfileCard, GithubTile }.Where(c => c.IsVisible).ToList();
-        for(var i=0;i<visible.Count;i++)
-            visible[i].Margin=i<visible.Count-1?new Avalonia.Thickness(0,0,18,0):new Avalonia.Thickness(0);
-
-        // все карточки скрыты — главный экран просто чистый фон
-        HomePanel.Columns = Math.Max(1, visible.Count);
-        HomePanel.MaxWidth = 384 * Math.Max(1, visible.Count);
+        ArrangeHome(visible.Count);
     }
 
     private void FillThemeBox()
@@ -705,7 +759,7 @@ public partial class MainWindow : Window
 
     private void PositionWarnings()
     {
-        double inset=_settings.CenterWarningsOnWallpaper?RailBack.Bounds.Width:0;
+        double inset=!_settings.Minimal && _settings.CenterWarningsOnWallpaper?RailBack.Bounds.Width:0;
         ShutdownNotice.Margin=new Avalonia.Thickness(inset+28,28,28,28);
         ErrorPanel.Margin=new Avalonia.Thickness(inset+24,24,24,24);
         ConfirmPanel.Margin=new Avalonia.Thickness(inset+30,38,30,38);
@@ -714,6 +768,7 @@ public partial class MainWindow : Window
 
     private void LeaveSettings()
     {
+        RestoreSoundOutput();
         CancelAppearance();
         if (_ready || string.IsNullOrEmpty(_lastError)) ShowMain();
         else ShowError(_lastError);
@@ -744,7 +799,11 @@ public partial class MainWindow : Window
         ResetAcknowledgement();
         ResetBsgHint();
         ResetEditionPopup();
+        EditorLayer.IsVisible=false;EditorLayer.IsHitTestVisible=true;
+        ClearFrame(OldPreview);ClearFrame(OldControls);
+        ResetCardEditor();CardHost.Opacity=1;
         ResetCropEditor();
+        ColorLayer.IsVisible=SicPanel.IsVisible=false;ColorLayer.Opacity=1;
         CreatePassword.Text="";
         _modalEpoch++;ModalLayer.Opacity=1;ModalLayer.IsHitTestVisible=true;
         LoadingPanel.IsVisible = ErrorPanel.IsVisible =
@@ -778,6 +837,7 @@ public partial class MainWindow : Window
 
     private void ShowError(string text)
     {
+        PlayUi("warning");
         _lastError = text;
         ErrorText.Text = text;
         ShowModal(ErrorPanel);
@@ -809,25 +869,33 @@ public partial class MainWindow : Window
     private void UpdatePlayButton()
     {
         bool offline=_serverState==ServerState.Offline;
-        var label=_gameRunning ? Loc.T("inGame") : _busy ? R("Вход…","Signing in…") :
+        var label=_external?Loc.T("inGame"):_gameRunning ? Loc.T(_checkingExit?"checkingGame":_exitSent||_launched==null?"stopping":"stopGame") : _busy ? R("Вход…","Signing in…") :
                 offline ? R("Подключиться","Reconnect") : Loc.T("play");
         PlayText.Text=label;
         PlayText.FontSize=label.Length>10?24:34;
-        PlayButton.IsEnabled=!Locked && (offline || (_ready && _current is {Invalid:false}));
+        PlayButton.IsEnabled=CanRequestExit || (!Locked && (offline || (_ready && _current is {Invalid:false})));
         if(_trayPlay!=null){_trayPlay.Header=label;_trayPlay.IsEnabled=PlayButton.IsEnabled&&!ModalBackdrop.IsVisible;}
         bool interactive=!Locked && !ModalBackdrop.IsVisible;
-        Rail.IsEnabled=TopNav.IsEnabled=interactive;
+        Rail.IsEnabled=TopNav.IsEnabled=CardHost.IsEnabled=AccountSheet.IsEnabled=interactive;
+        NavSic.IsEnabled=AccountSic.IsEnabled=_ready;
+        AccountBackup.IsEnabled=Local;
+        if(_trayExit!=null)_trayExit.IsEnabled=!_ending;
         Shell.IsHitTestVisible=!ModalBackdrop.IsVisible;
         Shell.IsEnabled=!ModalBackdrop.IsVisible;
         SideAdd.IsEnabled=AccountCreate.IsEnabled=_ready;
         BackupNav.IsEnabled=Local;
-        AccountButton.IsEnabled=ServerButton.IsEnabled=interactive;
+        EscapeButton.IsEnabled=AccountButton.IsEnabled=ServerButton.IsEnabled=interactive;
         OpenModsButton.IsEnabled=interactive;
-        PlayHalo.IsVisible=!offline && _ready && _current is {Invalid:false};
+        PlayHalo.IsVisible=CanRequestExit || !offline && _ready && _current is {Invalid:false};
         // Dialogs already dim the entire scene. Editing blocks clicks, not the plate's brightness.
         bool available=offline || (_ready && _current is {Invalid:false});
-        PlaySurface.Opacity=available && !_busy && !_starting && !_ending ? 1 : .45;
+        PlaySurface.Opacity=CanRequestExit || available && !_busy && !_starting && !_ending ? 1 : .45;
         if(!interactive) ClearHover();
+        if(_external||_gameRunning)
+        {
+            AccountOverlay.IsHitTestVisible=ProfileOverlay.IsHitTestVisible=false;
+            AccountOverlay.IsVisible=ProfileOverlay.IsVisible=false;
+        }
     }
 
     private static Bitmap? TryLoadImage(params string[] names)
@@ -867,7 +935,13 @@ public partial class MainWindow : Window
         }
     }
 
-    private static void OpenUrl(string url)
+    private void OpenUrl(string url)
+    {
+        PlayUi("link");
+        LaunchUrl(url);
+    }
+
+    private static void LaunchUrl(string url)
     {
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(); }
         catch { /* нет браузера по умолчанию — ну и ладно */ }
@@ -886,3 +960,4 @@ public partial class MainWindow : Window
         }
     }
 }
+

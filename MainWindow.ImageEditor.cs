@@ -12,13 +12,14 @@ public partial class MainWindow
     private static readonly string[] Plates=["live","plain","bsg","custom"];
     private static readonly string[] Logos=["spt","custom","hidden"];
     private Bitmap? _sptLogo,_customLogo,_customPlate,_pendingLogo,_pendingPlate;
-    private Bitmap? _filtered;
+    private Bitmap? _filtered,_blurSource;
+    private int _blurStrength;
     private string? _logoFile,_buttonFile;
     private int _editorId,_blurId;
     private static Bitmap? TryArtFile(string? path)
     {
         if(string.IsNullOrEmpty(path))return null;
-        try{return DecodeWallpaper(path);}catch{return null;}
+        try{return DecodeWallpaper(Settings.ArtPath(path)!);}catch{return null;}
     }
     private Bitmap? GetLogo(string mode,Bitmap? custom)=>mode switch
     {
@@ -53,28 +54,32 @@ public partial class MainWindow
         LogoImage.MaxHeight=210*_settings.LogoSize/100d;
         LogoImage.MaxWidth=510*_settings.LogoSize/100d;
         OtherPlate.Source=GetPlate(_settings.PlayStyle,_customPlate);
+        BsgTint.IsVisible=_settings.PlayStyle=="bsg" && OtherPlate.Source!=null;
         OtherPlate.IsVisible=OtherPlate.Source!=null;
         PlateShade.IsVisible=_settings.PlayStyle=="custom" && OtherPlate.IsVisible;
         PlayText.Classes.Set("photo",PlateShade.IsVisible);
         MinimalPlate.IsVisible=_settings.PlayStyle=="plain";
+        PlayText.Classes.Set("plain",MinimalPlate.IsVisible||BsgTint.IsVisible);
         LivePlate.IsVisible=!OtherPlate.IsVisible&&!MinimalPlate.IsVisible;
         PlayText.Margin=new Thickness(LivePlate.IsVisible?40:0,0,0,2);
         if(previousLogo!=_customLogo)previousLogo?.Dispose();
         if(previousPlate!=_customPlate)previousPlate?.Dispose();
         EndImageEditor();
         ArrangeWallpaper();
-        _=ApplyBlurAsync(BackgroundImage.Source as Bitmap,_settings.WallBlur);
     }
 
     private void PreviewImages()
     {
         var style=Plates[Math.Max(ButtonBox.SelectedIndex,0)];
         PreviewPlate.Source=GetPlate(style,_pendingPlate);
+        PreviewBsgTint.IsVisible=style=="bsg" && PreviewPlate.Source!=null;
         PreviewPlateShade.IsVisible=style=="custom" && PreviewPlate.Source!=null;
         PreviewPlay.Classes.Set("photo",PreviewPlateShade.IsVisible);
         PreviewMinimal.IsVisible=style=="plain";
+        PreviewPlay.Classes.Set("plain",PreviewMinimal.IsVisible||PreviewBsgTint.IsVisible);
         PreviewLive.IsVisible=PreviewPlate.Source==null&&!PreviewMinimal.IsVisible;
         PreviewPlay.Margin=new Thickness(PreviewLive.IsVisible?40:0,0,0,2);
+        LogoPreview.IsVisible=MinimalBox.IsChecked!=true;
         LogoPreview.Source=GetLogo(Logos[Math.Max(LogoBox.SelectedIndex,0)],_pendingLogo);
         LogoPreview.Width=94*SizeBar.Value/100;
         LogoPreview.MaxHeight=62*SizeBar.Value/100;
@@ -86,7 +91,11 @@ public partial class MainWindow
         int brightness=(int)BrightnessBar.Value, tint=(int)TintBar.Value;
         BrightnessValue.Text=brightness+"%";
         TintValue.Text=tint+"%";
-        AppTheme.Apply(AppTheme.Codes[Math.Max(0,ThemeBox.SelectedIndex)],brightness,tint);
+        AppTheme.Apply(AppTheme.Codes[Math.Max(0,ThemeBox.SelectedIndex)],brightness,tint,(int)WallBar.Value,_themeDraft);
+        MarkWall(_draftPath);
+        WallValue.Text=$"{WallBar.Value:0}%";
+        UpdatePlayPreview();DrawPreviewNav();UpdateEscapeSample();
+        if(ChosenGlow=="auto")SetGlow(ChosenGlow);
         ApplySideIcon();
     }
 
@@ -99,19 +108,20 @@ public partial class MainWindow
 
     private void SetupImageEditor()
     {
-        foreach(var slider in new[]{BrightnessBar,TintBar})
+        foreach(var slider in new[]{BrightnessBar,TintBar,WallBar})
             slider.ValueChanged+=(_,_)=>{if(!_buildingLook && SettingsPanel.IsVisible)UpdateColors();};
         BlurBar.ValueChanged+=(_,_)=>{if(!_buildingLook)PreviewBlur();};
         SizeBar.ValueChanged+=(_,_)=>{if(!_buildingLook)PreviewImages();};
         foreach(var box in new[]{LogoBox,ButtonBox})
             box.SelectionChanged+=(_,_)=>{if(!_buildingLook){PreviewImages();Reveal(box==LogoBox?LogoPreview:PlayPreview,0);}};
-        ResetFilters.Click+=(_,_)=>{TintBar.Value=BlurBar.Value=0;};
+        ResetFilters.Click+=(_,_)=>{WallBar.Value=100;TintBar.Value=BlurBar.Value=0;};
         ChooseLogo.Click+=async (_,_)=>await PickImage(1);
         ChooseButton.Click+=async (_,_)=>await PickImage(2);
     }
 
     private void StartImageEditor()
     {
+        BeginExtras();
         _editorId++;
         _zoom=_settings.Zoom;_cropX=_settings.CropX;_cropY=_settings.CropY;
         ResetCrop.Content=Loc.T("resetFraming");
@@ -123,9 +133,7 @@ public partial class MainWindow
         ButtonBox.SelectedIndex=Math.Max(0,Array.IndexOf(Plates,_settings.PlayStyle));
         TintLabel.Text=R("Тонировка обоев","Wallpaper tint");
         BlurLabel.Text=R("Размытие фона","Background blur");
-        SizeLabel.Text=R("Размер логотипа","Logo size");
-        LogoLabel.Text=R("Логотип","Logo");
-        LogoBox.ItemsSource=new[]{"SPT · Escape from Tarkov",R("Свой логотип","Custom logo"),R("Скрыть","Hidden")};
+        LogoBox.ItemsSource=new[]{"SPT · Escape from Tarkov",Loc.T("logoCustom"),Loc.T("logoHidden")};
         LogoBox.SelectedIndex=Math.Max(0,Array.IndexOf(Logos,_settings.LogoStyle));
         ToolTip.SetTip(ChooseButton,R("Из файла…","Browse…"));
         ResetFilters.Content=R("Сбросить эффекты фона","Reset background effects");
@@ -137,6 +145,7 @@ public partial class MainWindow
     private void EndImageEditor()
     {
         _editorId++;
+        CancelWallLoad();
         LogoPreview.Source=PreviewPlate.Source=null;
         if(_pendingLogo!=_customLogo)_pendingLogo?.Dispose();
         if(_pendingPlate!=_customPlate)_pendingPlate?.Dispose();
@@ -146,7 +155,7 @@ public partial class MainWindow
     private bool SaveLookOptions()
     {
         string style=Plates[Math.Max(ButtonBox.SelectedIndex,0)], logo=Logos[Math.Max(LogoBox.SelectedIndex,0)];
-        bool missingLogo=logo=="custom"&&_pendingLogo==null;
+        bool missingLogo=MinimalBox.IsChecked!=true&&logo=="custom"&&_pendingLogo==null;
         if(missingLogo||style=="custom"&&_pendingPlate==null)
         {
             SettingsPage(true);
@@ -154,6 +163,7 @@ public partial class MainWindow
             SettingsHint.IsVisible=true;
             return false;
         }
+        SaveExtras();
         _settings.Zoom=_zoom;_settings.CropX=_cropX;_settings.CropY=_cropY;
         _settings.PlayStyle=style;_settings.PlayArt=_buttonFile;
         _settings.LogoStyle=logo;_settings.LogoPath=_logoFile;
@@ -169,7 +179,7 @@ public partial class MainWindow
         {
             SaveSettingsButton.IsEnabled=ChooseWall.IsEnabled=ChooseLogo.IsEnabled=ChooseButton.IsEnabled=ResetWall.IsEnabled=false;
             var files=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{
-                Title=kind==0?R("Выбери фон","Choose wallpaper"):kind==1?LogoLabel.Text:ButtonLabel.Text,
+                Title=kind==0?R("Выбери фон","Choose wallpaper"):kind==1?Loc.T("importLogo"):ButtonLabel.Text,
                 AllowMultiple=false,FileTypeFilter=[new FilePickerFileType("PNG, JPEG, WebP, BMP"){Patterns=["*.png","*.jpg","*.jpeg","*.webp","*.bmp"]}]});
             if(files.FirstOrDefault()?.TryGetLocalPath() is not {} file)return;
             var next=await Task.Run(()=>DecodeWallpaper(file));
@@ -205,9 +215,17 @@ public partial class MainWindow
     // Blur only the wallpaper and retain one filtered bitmap between hides and restores.
     private async Task ApplyBlurAsync(Bitmap? source,int strength)
     {
+        if (ReferenceEquals(source,_blurSource) && strength==_blurStrength)
+        {
+            BackgroundImage.Source=_filtered??source;
+            return;
+        }
+        _blurSource=source;
+        _blurStrength=strength;
         int id=++_blurId;
         var old=_filtered;
         _filtered=null;
+        BackgroundImage.Source=source;
         old?.Dispose();
         if(source==null||strength<=0)return;
         try
@@ -235,6 +253,13 @@ public partial class MainWindow
             if(id!=_blurId){filtered.Dispose();return;}
             BackgroundImage.Source=_filtered=filtered;
         }
-        catch(Exception ex){if(id==_blurId)SetStatus(R("Не удалось размыть фон. ","Blur failed. ")+ex.Message);}
+        catch(Exception ex)
+        {
+            if(id==_blurId)
+            {
+                _blurStrength=-1;
+                SetStatus(R("Не удалось размыть фон. ","Blur failed. ")+ex.Message);
+            }
+        }
     }
 }

@@ -22,8 +22,8 @@ public partial class MainWindow
     {
         _modManager=new ModManager(_settings);
         OpenModsButton.Click+=(_,_)=>ShowModsPanel();
-        ModsClientTab.Click+=(_,_)=>{_modsSide=ModSide.Client;RenderMods();};
-        ModsServerTab.Click+=(_,_)=>{_modsSide=ModSide.Server;RenderMods();};
+        ModsClientTab.Click+=(_,_)=>{if (_modsSide == ModSide.Client) return; PlayUi("tab"); _modsSide=ModSide.Client; RenderMods();};
+        ModsServerTab.Click+=(_,_)=>{if (_modsSide == ModSide.Server) return; PlayUi("tab"); _modsSide=ModSide.Server; RenderMods();};
         ModsSearchBox.TextChanged+=(_,_)=>RenderMods();
         ModsRefreshButton.Click+=async (_,_)=>await ReloadModsAsync();
         CloseModsButton.Click+=(_,_)=>CloseCatalogue();
@@ -40,6 +40,7 @@ public partial class MainWindow
     }
     private void OnMenuMods(object? sender,RoutedEventArgs e)
     {
+        PlayUi("mods");
         CloseAccount();
         ShowModsPanel();
     }

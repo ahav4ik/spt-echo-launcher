@@ -27,11 +27,12 @@ public partial class MainWindow
         _trayPlay.Click += async (_, _) =>
         {
             ShowFromTray(); // чтобы было видно ошибки, если что-то пойдёт не так
+            PlayUi(_gameRunning ? "stop" : _serverState == ServerState.Offline ? "reconnect" : "play");
             await PlayAsync();
         };
 
         _trayExit = new NativeMenuItem();
-        _trayExit.Click += (_, _) => ExitForReal();
+        _trayExit.Click += (_, _) => { PlayUi("exit"); ExitForReal(); };
 
         var menu = new NativeMenu();
         menu.Add(_trayOpen);
@@ -66,6 +67,7 @@ public partial class MainWindow
     /// <summary>Закрыть лаунчер по-настоящему, мимо трея.</summary>
     private void ExitForReal()
     {
+        if (_confirmingExit || _ending) return;
         _reallyClosing = true;
         Close();
     }
@@ -76,12 +78,18 @@ public partial class MainWindow
 
     private int _shutdownNoticeEpoch;
 
-    private void NotifyShutdown(string message,bool dismissible) => _=RevealShutdownNotice(message,dismissible);
+    private void NotifyShutdown(string message, bool dismissible)
+    {
+        if (dismissible) PlayUi("warning");
+        _ = RevealShutdownNotice(message, dismissible);
+    }
 
     private async Task RevealShutdownNotice(string message,bool dismissible)
     {
         var epoch=++_shutdownNoticeEpoch;
         bool alreadyShown=ShutdownNotice.IsVisible && CanDraw;
+        PositionWarnings();
+        if(_gameRunning)ShutdownNotice.Margin=new Thickness((_settings.Minimal?0:RailBack.Bounds.Width)+28,28,28,28);
         ShutdownText.Text=message;
         ShutdownNotice.Opacity=alreadyShown?ShutdownNotice.Opacity:0;
         ShutdownNotice.IsVisible=true;
@@ -99,16 +107,19 @@ public partial class MainWindow
         {
             e.Cancel=true;
             if(_ending || _confirmingExit)return;
-            if(!_reallyClosing && _settings.CloseToTray)
-            {
-                ShutdownNotice.IsVisible=false;
-                await FadeAwayAsync(true);
-                return;
-            }
-            _reallyClosing=false;
+            bool escape = _escapeRequested;
+            _escapeRequested = false;
+            bool fullExit = _reallyClosing;
+            _reallyClosing = false;
             if(IsGameRunning())
             {
                 NotifyShutdown(Loc.T("exitGameRunning"),true);
+                return;
+            }
+            if(!fullExit && _settings.CloseToTray)
+            {
+                ShutdownNotice.IsVisible=false;
+                await FadeAwayAsync(true);
                 return;
             }
             if(Locked || _isDismissing || _savingBackup)
@@ -117,14 +128,18 @@ public partial class MainWindow
                 return;
             }
 
-            if(Local && !_server.StartedByUs && _serverState==ServerState.Online)
+            bool external = Local && !_server.StartedByUs && _serverState==ServerState.Online;
+            if(escape || external)
             {
                 _confirmingExit=true;
                 try
                 {
                     if(!IsVisible || WindowState==WindowState.Minimized)ShowFromTray();
                     ShutdownNotice.IsVisible=false;
-                    if(!await Confirm(Loc.T("externalExitTitle"),Loc.T("externalExitBody"),Loc.T("trayExit")))return;
+                    string title=Loc.T(external?"externalExitTitle":"menuClose");
+                    string body=Loc.T(external?"externalExitBody":_server.StartedByUs?"exitBoth":
+                        !Local && _serverState==ServerState.Online?"exitRemote":"exitOnly");
+                    if(!await Confirm(title,body,Loc.T("trayExit")))return;
                     if(Locked || IsGameRunning())
                     {
                         NotifyShutdown(Loc.T(IsGameRunning()?"exitGameRunning":"exitOperationInProgress"),true);
@@ -143,7 +158,11 @@ public partial class MainWindow
                     await RevealShutdownNotice(Loc.T("waitingForServerStop"),false);
                     await StopOwned();
                 }
-                if(IsVisible)await FadeStageAsync(0);
+                if(IsVisible && AnimateWindow)
+                {
+                    await FadeStageAsync(0);
+                    Stage.Opacity=0;
+                }
                 _approvedClose=true;
                 Avalonia.Threading.Dispatcher.UIThread.Post(Close);
             }

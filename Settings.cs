@@ -17,6 +17,9 @@ public sealed class Settings
 
     /// <summary>Гасить сервер при закрытии лаунчера, если его поднял именно лаунчер.</summary>
 
+    public bool SoundsEnabled { get; set; } = true;
+    public int SoundVolume { get; set; } = 48;
+
     public bool MinimizeOnLaunch { get; set; } = true;
 
     /// <summary>Крестик прячет лаунчер в трей вместо закрытия (сервер продолжает работать).</summary>
@@ -47,8 +50,8 @@ public sealed class Settings
 
     public string? LastProfile { get; set; }
 
-    /// <summary>"ru" / "en" / "de" / "zh". Пусто = по языку винды.</summary>
-    public string? Language { get; set; }
+    /// <summary>First launch uses English. Echo saves later language choices here.</summary>
+    public string? Language { get; set; } = "en";
     public bool HideLoadingLogo { get; set; } = true;
     public bool CenterWarningsOnWallpaper { get; set; } = true;
     public int InterfaceScalePercent { get; set; } = 100;
@@ -108,6 +111,28 @@ public sealed class Settings
     public string LogoStyle { get; set; } = "spt";
     public string? LogoPath { get; set; }
     public int Brightness { get; set; } = 100;
+    public bool Minimal {get;set;}
+    public int GlowScale {get;set;}=100;
+    public CardPoint? PlayPosition {get;set;}
+    public bool AlignNav {get;set;}=true;
+    public bool ShowLaunchPanel {get;set;}=true;
+    public int LaunchOpacity {get;set;}=75;
+    public int LaunchSoftness {get;set;}
+    public bool MinimalBar {get;set;}
+    public bool ShowExitButton {get;set;} = true;
+    public string ExitHighlight {get;set;} = "green";
+    public string ExitColor {get;set;} = "#6EE7A0";
+    public bool ShowSic {get;set;}=true;
+    public sealed record CardPoint(double X,double Y);
+    public CardPoint?[] Positions {get;set;}=new CardPoint?[3];
+    public int CardWidth {get;set;}=344;
+    public int CardHeight {get;set;}=320;
+    public int WallBrightness {get;set;}=100;
+    public string CustomColor {get;set;}="#AF8DFF";
+    public string GlowColor {get;set;}="#FF9752";
+    public static string? ArtPath(string? path) => path is "artwork/wallpaper.png" or "artwork/wordmark.png" or "artwork/usec.jpg" or "artwork/mask.jpeg" or "artwork/loot.webp" ? Path.Combine(BaseDir,path) : path;
+    public static string Hex(string? value,string fallback) =>
+        value is {Length:7} && value[0]=='#' && value.Skip(1).All(Uri.IsHexDigit) ? value.ToUpperInvariant() : fallback;
     public int TintStrength { get; set; }
     public double Zoom {get;set;}=1;
     public double CropX {get;set;}
@@ -117,6 +142,11 @@ public sealed class Settings
     public string? Wallpaper { get; set; }
     public bool UseBsg {get;set;}=true;
     public bool Animations {get;set;}=true;
+    public bool PerformanceMode {get;set;}
+    public bool ShowPerformanceHeader {get;set;}=true;
+    public string PerformanceHeaderStyle {get;set;}="theme";
+    public string PerformanceHeaderColor {get;set;}="#241F1A";
+    public bool ShowTooltips {get;set;}=true;
     public bool WindowAnimations {get;set;}=true;
     public bool EntryAnimations {get;set;}=true;
     public bool InterfaceAnimations {get;set;}=true;
@@ -137,12 +167,17 @@ public sealed class Settings
     public static Settings Load()
     {
         string legacy=Path.Combine(BaseDir,"SptLiveLauncher.json");
-        var file=File.Exists(FilePath)?FilePath:legacy;
+        var file=File.Exists(FilePath) ? FilePath :
+            File.Exists(legacy) ? legacy : Path.Combine(BaseDir,"Echo.defaults.json");
         if (File.Exists(file))
         {
             try
             {
-                var model=JsonSerializer.Deserialize<Settings>(File.ReadAllBytes(file)) ?? throw new JsonException();
+                var data=File.ReadAllBytes(file);
+                var model=JsonSerializer.Deserialize<Settings>(data) ?? throw new JsonException();
+                if(file==legacy || !Loc.Languages.Any(language=>language.Code==model.Language))
+                    model.Language="en";
+                model.SoundVolume = Math.Clamp(model.SoundVolume, 0, 100);
                 model.ServerAddress=NormalizeAddress(model.ServerAddress);
                 model.Servers ??= [];
                 model.Servers.RemoveAll(item=>item is null || string.IsNullOrEmpty(item.Address)||!GoodAddress(item.Address));
@@ -152,6 +187,22 @@ public sealed class Settings
                 if(model.PlayGlow=="original")model.PlayGlow="off";
                 model.InterfaceScalePercent=Math.Clamp(model.InterfaceScalePercent,60,150);
                 model.Brightness=Math.Clamp(model.Brightness,50,150);
+                if(data.AsSpan().IndexOf("\"WallBrightness\""u8)<0)model.WallBrightness=model.Brightness;
+                model.WallBrightness=Math.Clamp(model.WallBrightness,0,150);
+                if(model.Positions?.Length!=3)model.Positions=new CardPoint?[3];
+                model.GlowScale=Math.Clamp(model.GlowScale,40,220);
+                model.LaunchOpacity=Math.Clamp(model.LaunchOpacity,0,100);
+                model.LaunchSoftness=Math.Clamp(model.LaunchSoftness,0,100);
+                if(model.PlayPosition is {} play)model.PlayPosition=new(Math.Clamp(play.X,0,1),Math.Clamp(play.Y,0,1));
+                model.CardWidth=Math.Clamp(model.CardWidth,250,500);
+                model.CardHeight=Math.Clamp(model.CardHeight,270,460);
+                model.ExitColor=Hex(model.ExitColor,"#6EE7A0");
+                model.PerformanceHeaderColor=Hex(model.PerformanceHeaderColor,"#241F1A");
+                if(model.PerformanceHeaderStyle is not ("theme" or "classic" or "midnight" or "teal" or "custom"))
+                    model.PerformanceHeaderStyle="theme";
+                if(model.ExitHighlight is not ("theme" or "custom" or "green"))model.ExitHighlight="green";
+                model.CustomColor=Hex(model.CustomColor,"#AF8DFF");
+                model.GlowColor=Hex(model.GlowColor,"#FF9752");
                 model.TintStrength=Math.Clamp(model.TintStrength,0,100);
                 model.Zoom=Math.Clamp(model.Zoom,1,4);
                 model.CropX=Math.Clamp(model.CropX,-1,1);
@@ -186,3 +237,4 @@ public sealed class Settings
         catch(Exception ex){Warning=Loc.Message("Could not save settings. ")+ex.Message;return false;}
     }
 }
+

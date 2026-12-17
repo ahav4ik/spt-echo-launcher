@@ -125,7 +125,8 @@ public partial class MainWindow
     {
         var content=BsgContentAt(BsgPathBox.Text)??_content??FindBsg();
         string? path=content==null?null:Path.Combine(content,"img","sb_game_eft.png");
-        var key=(path,AppTheme.Current);
+        var accent=((Avalonia.Media.ISolidColorBrush)AppTheme.Brush("Plate")).Color;
+        var key=(path,AppTheme.Current+(AppTheme.Current=="custom"?accent.ToString():""));
         if(_sideIconKey==key)return;
         _sideIconKey=key;
         Bitmap? recolored=null;
@@ -137,6 +138,7 @@ public partial class MainWindow
                 using var tinted=new SKBitmap(original.Width,original.Height);
                 var (r,g,b)=AppTheme.Current switch
                 {
+                    "custom"=>(.2f+accent.R/255f,.2f+accent.G/255f,.2f+accent.B/255f),
                     "classic"=>(1.03f,.99f,.84f),
                     "midnight"=>(.77f,.90f,1.12f),
                     _=>(.81f,1.02f,.95f)

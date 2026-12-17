@@ -22,16 +22,29 @@ public sealed partial class ServerManager
         start.Environment["SPT_ECHO_SAVE_CHANNEL"]=channel;
     }
 
-    private async Task ConfirmServerSave()
+    public bool HasChannel=>_saveRequest!=null && StartedByUs;
+    public bool LostProcess=>_process is {HasExited:true};
+    private readonly SemaphoreSlim _requests=new(1,1);
+    public async Task Signal(bool probe)
+    {
+        await _requests.WaitAsync();
+        try
+        {
+            if(!HasChannel)throw new IOException(Loc.T("noChannel"));
+            await ConfirmServerSave(probe);
+        }
+        finally{_requests.Release();}
+    }
+    private async Task ConfirmServerSave(bool probe=false)
     {
         SaveConfirmed=false;
         if(_saveRequest is not {} request || _saveReply is not {} reply)return;
         string nonce=Guid.NewGuid().ToString("N");
         ClearSaveFiles();
-        SafeFile.Write(request,Encoding.ASCII.GetBytes(nonce));
+        SafeFile.Write(request,Encoding.ASCII.GetBytes((probe?"ping:":"")+nonce));
         try
         {
-            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(probe?9:20));
             while(!timeout.IsCancellationRequested)
             {
                 if(_process?.HasExited!=false)throw new IOException(Loc.T("saveNotConfirmed"));
@@ -39,7 +52,8 @@ public sealed partial class ServerManager
                 {
                     if(new FileInfo(reply).Length>64)throw new IOException(Loc.T("saveNotConfirmed"));
                     string message=await File.ReadAllTextAsync(reply,timeout.Token);
-                    if(message=="saved:"+nonce)
+                    if(probe && message=="ready:"+nonce)return;
+                    if(!probe && message=="saved:"+nonce)
                     {
                         SaveConfirmed=true;
                         WriteLog("[SPT ECHO] SPT SaveAsync completed; write confirmed by server.");

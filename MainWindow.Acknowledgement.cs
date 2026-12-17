@@ -6,6 +6,7 @@ public partial class MainWindow
     private bool _keepAcknowledgement;
     private bool _acknowledgementClosing;
     private Action? _acknowledgementAlternate;
+    private string _acceptSound="confirm";
 
     private void SetupAcknowledgement()
     {
@@ -18,14 +19,16 @@ public partial class MainWindow
         };
     }
 
-    private Task<bool> ShowAcknowledgement(string title,string body,bool ask=false,bool keepForDismiss=false,string? acceptText=null,string? alternateText=null,Action? alternate=null)
+    private Task<bool> ShowAcknowledgement(string title,string body,bool ask=false,bool keepForDismiss=false,string? acceptText=null,string? alternateText=null,Action? alternate=null,string acceptSound="confirm")
     {
         if(_acknowledgement!=null)return Task.FromResult(false);
         var reply=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _acknowledgement=reply;
+        _acceptSound=acceptSound;
         _keepAcknowledgement=keepForDismiss;
         AcknowledgeTitle.Text=title;
         AcknowledgeBody.Text=body;
+        AckScroll.Offset=default;
         AcknowledgeCancel.IsVisible=ask;
         AcknowledgeOk.Content=acceptText??"OK";
         AcknowledgeAlternate.Content=alternateText;
@@ -44,6 +47,7 @@ public partial class MainWindow
     {
         if(_acknowledgement is not {} reply || _acknowledgementClosing)return;
         _acknowledgementClosing=true;
+        if(accepted)PlayUi(_acceptSound);
         AcknowledgeOverlay.IsHitTestVisible=false;
         if(!_keepAcknowledgement)
         {

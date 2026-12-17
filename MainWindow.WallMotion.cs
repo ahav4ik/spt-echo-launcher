@@ -49,7 +49,7 @@ public partial class MainWindow
         CropZone.PointerReleased+=(_,e)=>{_drag=null;e.Pointer.Capture(null);};
         CropZone.PointerCaptureLost+=(_,_)=>_drag=null;
         PointerMoved+=(_,e)=>{
-            if(!_settings.Animations||!_settings.Motion||!BackgroundImage.IsVisible||_gameRunning||ModalBackdrop.IsVisible||ProfileOverlay.IsVisible||AccountOverlay.IsVisible)return;
+            if(!AnimationsEnabled||!_settings.Motion||!BackgroundImage.IsVisible||_gameRunning||ModalBackdrop.IsVisible||ProfileOverlay.IsVisible||AccountOverlay.IsVisible)return;
             var p=e.GetPosition(Stage);
             Aim(6-12*p.X/Math.Max(1,Stage.Bounds.Width),5-10*p.Y/Math.Max(1,Stage.Bounds.Height));
         };
@@ -70,6 +70,7 @@ public partial class MainWindow
     void CenterWallpaper()=>Aim(0,0);
     void Aim(double x,double y)
     {
+        if(!AnimationsEnabled || !_settings.Motion)return;
         _aimX=x;_aimY=y;
         if(!_motionTimer.IsEnabled && (_drift.X!=x||_drift.Y!=y))
         { _motionClock.Restart();_motionTimer.Start(); }
@@ -91,8 +92,8 @@ public partial class MainWindow
     }
     private (Size Scene,double Sidebar) PreviewScene()
     {
-        double rail=RailBack.Bounds.Width;
-        double fullWidth=WallCanvas.Bounds.Width+rail;
+        double rail=MinimalBox.IsChecked==true?0:239;
+        double fullWidth=Shell.Bounds.Width;
         double inset=fullWidth>0?CropZone.Bounds.Width*rail/fullWidth:0;
         return (new Size(Math.Max(0,CropZone.Bounds.Width-inset),CropZone.Bounds.Height),inset);
     }
@@ -110,16 +111,17 @@ public partial class MainWindow
         if(!LookPane.IsVisible || (!SettingsPanel.IsVisible && !CropEditor.IsVisible))return;
         if(CropZone.Parent is Border frame && a.Height>0 && frame.Bounds.Height>2 && frame.Bounds.Width>2)
         {
-            var fullWidth=a.Width+RailBack.Bounds.Width;
+            var fullWidth=Math.Max(1,Shell.Bounds.Width);
             var k=Math.Min((frame.Bounds.Width-2)/fullWidth,(frame.Bounds.Height-2)/a.Height);
             CropZone.Width=fullWidth*k;CropZone.Height=a.Height*k;
-            PreviewLayout.ColumnDefinitions[0].Width=new GridLength(840*RailBack.Bounds.Width/fullWidth);
+            PreviewLayout.Width=fullWidth;PreviewLayout.Height=a.Height;
+            PreviewLayout.ColumnDefinitions[0].Width=new GridLength(MinimalBox.IsChecked==true?0:239);
         }
         var (preview,sidebar)=PreviewScene();
         var rect=ImageRect(WallPreview,preview,_zoom,_cropX,_cropY,3);
         Place(WallPreview,new Rect(rect.X+sidebar,rect.Y,rect.Width,rect.Height));
         LogoPreview.Margin=new Thickness(sidebar+12,12,12,12);
-        PlayPreview.Width=Math.Clamp(preview.Width*.27,70,165);
+        UpdatePlayPreview();
         WallLabel.Text=Loc.Message("Preview");
     }
 }

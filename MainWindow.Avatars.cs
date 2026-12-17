@@ -34,6 +34,7 @@ public partial class MainWindow
         CloseAccount();
         if ((sender as MiniProfile ?? _current) is not {} profile || Locked) return;
 
+        PlayUi("avatar");
         try
         {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
@@ -58,6 +59,7 @@ public partial class MainWindow
     {
         CloseAccount();
         if ((sender as MiniProfile ?? _current) is not {} profile || Locked) return;
+        PlayUi("removeAvatar");
         try
         {
             Avatars.Remove(profile);

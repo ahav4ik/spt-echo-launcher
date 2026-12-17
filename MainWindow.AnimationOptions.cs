@@ -14,10 +14,11 @@ public partial class MainWindow
         ConnectionSpinner.IsIndeterminate=active;
         ConnectionSpinner.IsVisible=active;
     }
-    bool AnimateWindow=>_settings.Animations && _settings.WindowAnimations;
-    bool AnimateEntry=>_settings.Animations && _settings.EntryAnimations;
-    bool AnimateInterface=>_settings.Animations && _settings.InterfaceAnimations;
-    bool AnimateProfile=>_settings.Animations && _settings.ProfileAnimations;
+    bool AnimationsEnabled=>_settings.Animations && !_settings.PerformanceMode;
+    bool AnimateWindow=>AnimationsEnabled && _settings.WindowAnimations;
+    bool AnimateEntry=>AnimationsEnabled && _settings.EntryAnimations;
+    bool AnimateInterface=>AnimationsEnabled && _settings.InterfaceAnimations;
+    bool AnimateProfile=>AnimationsEnabled && _settings.ProfileAnimations;
 
     void ReadAnimationOptions()
     {
@@ -35,15 +36,18 @@ public partial class MainWindow
         InterfaceMotionBox.IsChecked=_settings.InterfaceAnimations;
         MotionBox.IsChecked=_settings.Motion;
         DisableAnimationsBox.IsChecked=!_settings.Animations;
+        PerformanceModeBox.IsChecked=_settings.PerformanceMode;
         UpdateAnimationOptions();
     }
 
     void UpdateAnimationOptions()
     {
-        bool enabled=DisableAnimationsBox.IsChecked!=true;
+        DisableAnimationsBox.IsEnabled=PerformanceModeBox.IsChecked!=true;
+        bool enabled=DisableAnimationsBox.IsChecked!=true && PerformanceModeBox.IsChecked!=true;
         AnimationOptions.IsEnabled=enabled;
         AnimationOptions.Opacity=enabled?1:.45;
-        if(!enabled)MotionBox.IsChecked=false;
+        UpdatePerformanceHeaderPreview();
+        UpdatePlayPreview();
     }
 
     void SaveAnimationOptions()
@@ -53,14 +57,14 @@ public partial class MainWindow
         _settings.EntryAnimations=EntryMotionBox.IsChecked==true;
         _settings.ProfileAnimations=ProfileMotionBox.IsChecked==true;
         _settings.InterfaceAnimations=InterfaceMotionBox.IsChecked==true;
-        _settings.Motion=_settings.Animations && MotionBox.IsChecked==true;
-        ApplyAnimationOptions();
+        _settings.Motion=MotionBox.IsChecked==true;
+        _settings.PerformanceMode=PerformanceModeBox.IsChecked==true;
     }
 
     bool? _appliedInterface;
     void ApplyAnimationOptions()
     {
-        if(!_settings.Animations || !_settings.Motion)
+        if(!AnimationsEnabled || !_settings.Motion)
         {
             _motionTimer.Stop();
             _aimX=_aimY=_drift.X=_drift.Y=0;

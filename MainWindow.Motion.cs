@@ -16,9 +16,13 @@ public partial class MainWindow
         TintGlow.Opacity=.45;
     }
 
-    private void Reveal(Control target,double offset,double from=0)
+    private readonly Dictionary<Control,CancellationTokenSource> _reveals=new();
+    private async void Reveal(Control target,double offset,double from=0)
     {
+        if(_reveals.Remove(target,out var previous))previous.Cancel();
         if(!AnimateInterface || !CanDraw || !target.IsEffectivelyVisible)return;
+        using var cancel=new CancellationTokenSource();
+        _reveals[target]=cancel;
         // The end state is the normal one, including when the control is detached mid-transition.
         var first=new KeyFrame { Cue=new Cue(0),Setters={new Setter(Visual.OpacityProperty,from)} };
         var last=new KeyFrame { Cue=new Cue(1),Setters={new Setter(Visual.OpacityProperty,1d)} };
@@ -29,7 +33,9 @@ public partial class MainWindow
             last.Setters.Add(new Setter(TranslateTransform.YProperty,0d));
         }
         var animation=new Animation { Duration=TimeSpan.FromMilliseconds(185), Easing=new CubicEaseOut(), Children={first,last} };
-        _=animation.RunAsync(target);
+        try{await animation.RunAsync(target,cancel.Token);}
+        catch(OperationCanceledException)when(cancel.IsCancellationRequested){}
+        finally{if(_reveals.GetValueOrDefault(target)==cancel)_reveals.Remove(target);}
     }
 
     private bool _isDismissing,_autoHidden,_shownBefore;
@@ -90,7 +96,7 @@ public partial class MainWindow
         var id=++_sheetEpoch;
         if(!AccountOverlay.IsVisible)AccountPopup.Opacity=0;
         AccountOverlay.IsVisible=AccountOverlay.IsHitTestVisible=true;
-        _=Fade(AccountPopup,1,()=>id==_sheetEpoch,170);
+        _=Fade(AccountPopup,1,()=>id==_sheetEpoch,190);
     }
     async void CloseAccount()
     {
@@ -110,20 +116,28 @@ public partial class MainWindow
         }
         return 0;
     }
-    bool _minimizing;
+    bool _minimizing,_fadingToHidden;
     private void SetupFades()
     {
         SetupResize();
         LoadingPanel.PropertyChanged+=(_,e)=>{if(e.Property==IsVisibleProperty)UpdateSpinner();};
+        bool wasDrawable=false;
         PropertyChanged+=(_,e)=>{
             if(e.Property!=WindowStateProperty && e.Property!=IsVisibleProperty)return;
-            Stage.IsVisible=CanDraw;
+            bool drawable=CanDraw;
+            bool returning=drawable && !wasDrawable && _shownBefore;
+            bool leaving=!drawable && wasDrawable;
+            wasDrawable=drawable;
+            Stage.IsVisible=drawable;
             UpdateSpinner();
-            if(!CanDraw)
+            if(!drawable)
             {
+                if(leaving){++_fadeEpoch;Stage.Opacity=0;}
                 _motionTimer.Stop();
                 _aimX=_aimY=_drift.X=_drift.Y=0;
             }
+            else if(returning)
+                BeginRestoreReveal();
         };
         Stage.Opacity=0;
         Opened+=(_,_)=>{
@@ -135,18 +149,6 @@ public partial class MainWindow
                 Win32Properties.AddWndProcHookCallback(this,WindowMessage);
             BeginStartupReveal();
         };
-        PropertyChanged+=(_,e)=>{
-            if(e.Property==WindowStateProperty && WindowState==WindowState.Minimized)
-            {
-                _fadeEpoch++;Stage.Opacity=0;CenterWallpaper();
-            }
-            if(e.Property==WindowStateProperty && e.OldValue is WindowState.Minimized &&
-                WindowState!=WindowState.Minimized && IsVisible && !_ending)
-            {
-                Stage.Opacity=0;
-                _=FadeStageAsync(1);
-            }
-        };
     }
 
     int _connectionEpoch;
@@ -157,10 +159,10 @@ public partial class MainWindow
     {
         // Animate persistent containers so rebuilding profile rows cannot restart the fade.
         LogoImage.Opacity=LogoText.Opacity=_settings.HideLoadingLogo?value:1;
-        ProfilesHeading.Opacity=ProfilesPane.Opacity=AccountButton.Opacity=
-            HomePanel.Opacity=LaunchBar.Opacity=value;
-        ProfilesPane.IsHitTestVisible=AccountButton.IsHitTestVisible=
-            HomePanel.IsHitTestVisible=LaunchBar.IsHitTestVisible=value>.1;
+        ProfilesHeading.Opacity=ProfilesPane.Opacity=AccountDock.Opacity=
+            FreePlay.Opacity=HomePanel.Opacity=LaunchBar.Opacity=value;
+        ProfilesPane.IsHitTestVisible=AccountDock.IsHitTestVisible=
+            FreePlay.IsHitTestVisible=HomePanel.IsHitTestVisible=LaunchBar.IsHitTestVisible=value>.1;
     }
 
     private void PrepareConnectionContent()
@@ -239,9 +241,35 @@ public partial class MainWindow
         return id==_fadeEpoch;
     }
 
+    private void BeginRestoreReveal()
+    {
+        int epoch=++_fadeEpoch;
+        if(!AnimateWindow || _ending)
+        {
+            Stage.Opacity=1;
+            return;
+        }
+
+        // Show the scene immediately. If the renderer wakes up late, the
+        // first rendered frame catches up instead of replaying a dark fade.
+        const double start=.86;
+        const double durationMs=150;
+        var requested=Stopwatch.GetTimestamp();
+        Stage.Opacity=Math.Max(start,Stage.Opacity);
+        double initial=Stage.Opacity;
+        void Frame(TimeSpan _)
+        {
+            if(epoch!=_fadeEpoch || !CanDraw)return;
+            double progress=AnimateWindow?Math.Min(1,Stopwatch.GetElapsedTime(requested).TotalMilliseconds/durationMs):1;
+            Stage.Opacity=initial+(1-initial)*(1-Math.Pow(1-progress,3));
+            if(progress<1)RequestAnimationFrame(Frame);
+        }
+        RequestAnimationFrame(Frame);
+    }
+
     private async Task FadeAwayAsync(bool tray,bool forGame=false)
     {
-        if(!IsVisible || _ending)return;
+        if(!IsVisible || _ending || _fadingToHidden)return;
         CloseProfileMenu();CloseAccount();CenterWallpaper();
         if(WindowState==WindowState.Minimized)
         {
@@ -250,7 +278,9 @@ public partial class MainWindow
         }
         _autoHidden=forGame;
         _returnAt=WindowState==WindowState.Normal ? Position : null;
-        if(!await FadeStageAsync(0))return;
+        _fadingToHidden=true;
+        try { if(!await FadeStageAsync(0))return; }
+        finally { _fadingToHidden=false; }
         if(tray)Hide();
         else
         {
@@ -262,15 +292,15 @@ public partial class MainWindow
 
     private void ShowFromTray()
     {
+        if(_ending && _approvedClose)return;
         _autoHidden=false;
+        if(CanDraw && _fadingToHidden)BeginRestoreReveal();
         if(!IsVisible)
         {
-            Stage.Opacity=0;
             if(_returnAt is {} at)Position=at;
             Show();
         }
         if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;
-        _=FadeStageAsync(1);
         Activate();
     }
 
@@ -299,6 +329,11 @@ public partial class MainWindow
             else await launched.WaitForExitAsync();
         }
         // Some bootstrappers hand off to another EFT process.
-        while(Services.ModManager.GameRunning())await Task.Delay(800);
+        int clear=0;
+        while(clear<3)
+        {
+            await Task.Delay(450);
+            clear=Services.ModManager.GameRunning()?0:clear+1;
+        }
     }
 }

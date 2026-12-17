@@ -64,7 +64,7 @@ public partial class MainWindow
             }
             FontFamily=Loc.Language=="zh" ? new FontFamily("Microsoft YaHei UI, Microsoft YaHei, Segoe UI") : _content!=null && _fontsLoaded ? new FontFamily("fonts:liveplus#Bender"):FontFamily.Default;
         }catch{FontFamily=FontFamily.Default;}
-        AppTheme.Apply(_settings.Theme,_settings.Brightness,_settings.TintStrength);
+        AppTheme.Apply(_settings.Theme,_settings.Brightness,_settings.TintStrength,_settings.WallBrightness,_settings.CustomColor);
         ApplySideIcon();
         SetWallpaper(_settings.Wallpaper);
         ApplyImages();
@@ -97,6 +97,10 @@ public partial class MainWindow
         Tool(OpenLogButton,"icon_logs",R("Журнал","Logs"),"≣");
         Tool(NavMods,"icon_filecheck",Loc.T("mods"),"≡");
         Tool(NavFiles,"icon_folder",R("Файлы","Files"),"▱");
+        Tool(NavSic,"icon_server","SIC","◎");
+        Tool(AccountSic,"icon_server","SIC","◎");
+        Tool(AccountServers,"icon_server",Loc.T("servers"),"◎");
+        Tool(AccountBackup,"icon_reset",BackupsLabel.Text!,"↶");
         Tool(NavHistory,"icon_logs",R("Журнал","Logs"),"≣");
         Tool(HostEntry,"icon_server",R("Хостинг Fika","Fika hosting"),"◎");
         Tool(SettingsNav,"icon_gear",ConfigLabel.Text!,"⚙");
@@ -104,15 +108,34 @@ public partial class MainWindow
         SideCaption.Text=Loc.T("menuProfiles");
         if(!_settings.Motion){_drift.X=_drift.Y=0;}
     }
-    void Tool(Button btn,string file,string label,string fallback,bool danger=false)
+    StackPanel ToolRow(string file,string label,string fallback,bool danger)
     {
         var row=new StackPanel{Orientation=Avalonia.Layout.Orientation.Horizontal,Spacing=9};
         if(Art(file+".png") is {} icon) row.Children.Add(new Image{Source=icon,Width=18,Height=18});
         else row.Children.Add(new TextBlock{Text=fallback,Width=18,FontFamily=FontFamily.Default});
-        row.Children.Add(new TextBlock{Text=label,FontSize=16,VerticalAlignment=Avalonia.Layout.VerticalAlignment.Center,Foreground=danger?Ink("#ECA58D"):AppTheme.Brush("Text")});
+        row.Children.Add(new TextBlock{FontFamily=FontFamily,Text=label,FontSize=16,VerticalAlignment=Avalonia.Layout.VerticalAlignment.Center,Foreground=danger?Ink("#ECA58D"):AppTheme.Brush("Text")});
+        return row;
+    }
+    void Tool(Button btn,string file,string label,string fallback,bool danger=false)
+    {
+        var row=ToolRow(file,label,fallback,danger);
         if(btn.Classes.Contains("nav"))
         {
             var line=new Border{Height=2,Background=AppTheme.Brush("Accent"),VerticalAlignment=Avalonia.Layout.VerticalAlignment.Bottom,Margin=new(0,0,0,-10)};
+            if(_settings.AlignNav)
+            {
+                btn.VerticalAlignment=Avalonia.Layout.VerticalAlignment.Stretch;
+                btn.Padding=new Thickness(0);
+                btn.VerticalContentAlignment=Avalonia.Layout.VerticalAlignment.Stretch;
+                row.VerticalAlignment=Avalonia.Layout.VerticalAlignment.Center;
+                line.Margin=default;
+            }
+            else
+            {
+                btn.VerticalAlignment=Avalonia.Layout.VerticalAlignment.Center;
+                btn.Padding=new Thickness(0,10);
+                btn.VerticalContentAlignment=Avalonia.Layout.VerticalAlignment.Center;
+            }
             line.Classes.Add("underline");
             btn.Content=new Grid{Children={row,line}};
         }
@@ -152,8 +175,12 @@ public partial class MainWindow
             if(e.Key!=Avalonia.Input.Key.Escape)return;
             if(AcknowledgeOverlay.IsVisible && AcknowledgeCancel.IsVisible)
             {e.Handled=true;_=FinishAcknowledgement(false);return;}
-            if(Locked)return;
-            if(CropEditor.IsVisible)_=CloseCropEditor(false);
+            if(Locked || _isDismissing)return;
+            if(_closingCrop){e.Handled=true;return;}
+            if(CardEditor.IsVisible)_=CloseCards(false);
+            else if(ColorLayer.IsVisible)_=ClosePicker(false);
+            else if(SicPanel.IsVisible)Dismiss(ShowMain);
+            else if(CropEditor.IsVisible)_=CloseCropEditor(false);
             else if(EditionPopup.IsOpen)_=CloseEditionsAsync();
             else if(AccountOverlay.IsVisible)CloseAccount();
             else if(JournalPanel.IsVisible)Dismiss(ShowMain);

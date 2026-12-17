@@ -12,7 +12,7 @@ public partial class App : Application
     {
         var settings = Settings.Load();
         Loc.Apply(settings.Language);
-        AppTheme.Apply(settings.Theme);
+        AppTheme.Apply(settings.Theme,settings.Brightness,settings.TintStrength,settings.WallBrightness,settings.CustomColor);
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             desktop.MainWindow = new MainWindow();

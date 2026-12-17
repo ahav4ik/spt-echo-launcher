@@ -94,6 +94,9 @@ public sealed class SptApi : IDisposable
         }
     }
 
+    public async Task<List<ModPage>> GetPagesAsync() =>
+        (await GetAsync<SptResponse<List<ModPage>>>("/launcher/v2/mod-pages")).Response ?? [];
+
     public async Task<string?> GetVersionAsync() =>
         (await GetAsync<SptResponse<string>>("/launcher/v2/version")).Response;
 

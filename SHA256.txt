@@ -1,1 +1,1 @@
-6bb4eadcc32f18bec0706d9b60d20ac1012cb2384e8c65152cccc88a1b3132f6  SPT.Echo.Launcher.exe
+4182de2bb143643d5017a24acc4dcae51a8cc8d4e203644e67eacfcda7244995  SPT.Echo.Launcher.exe
